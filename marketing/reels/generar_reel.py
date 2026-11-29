@@ -63,15 +63,23 @@ def pill(fr, s, y, font, alpha=1, scale=1):
     fr.alpha_composite(layer)
 
 def badge(fr):  # sample marker so it is never posted by mistake
-    text(fr, 'MUESTRA · precios de ejemplo', 1840, F(SANS, 30), (255, 255, 255), 0.55)
+    text(fr, DATA.get('footer', ''), 1820, F(SANS, 34), (255, 255, 255), 0.6)
 
-OFFERS = [
-    ('fiambre', 'FIAMBRERÍA', 'Jamón cocido feteado', 'x 100 g', '$2.900', '$2.300'),
-    ('market', 'ALMACÉN', 'Aceite de girasol', '1,5 L', '$4.800', '$3.990'),
-    ('golo', 'GOLOSINAS', 'Alfajores surtidos', 'caja x 12', '$9.600', '$7.500'),
-]
+import json
+DATA = json.load(open(sys.argv[2]))
+def money(v): return '$' + f'{int(round(v)):,}'.replace(',', '.')
+OFFERS = []
+for o in DATA['offers']:
+    ph = Image.open(o['photo']).convert('RGBA'); s = min(ph.size)
+    ph = ph.crop(((ph.width-s)//2, (ph.height-s)//2, (ph.width+s)//2, (ph.height+s)//2)).resize((700, 700), Image.LANCZOS)
+    m = Image.new('L', ph.size, 0); ImageDraw.Draw(m).rounded_rectangle([0, 0, 699, 699], 70, fill=255); ph.putalpha(m)
+    fr_ = Image.new('RGBA', (724, 724), (0, 0, 0, 0)); ImageDraw.Draw(fr_).rounded_rectangle([0, 0, 723, 723], 82, fill=GOLD2 + (255,))
+    fr_.alpha_composite(ph, (12, 12))
+    key = 'p%d' % len(OFFERS); icons[key] = fr_
+    pct = round(100 * (1 - o['promo'] / o['price']))
+    OFFERS.append((key, o['label'], o['name'], o['unit'], money(o['price']), money(o['promo']), pct))
 
-scenes = [('intro', 2.6)] + [('offer', 3.2, o) for o in OFFERS] + [('navidad', 3.0), ('outro', 3.0)]
+scenes = [('intro', 2.6)] + [('offer', 3.0, o) for o in OFFERS] + [('navidad', 3.0), ('outro', 3.0)]
 total = sum(s[1] for s in scenes)
 
 def render(scene, t, dur):
@@ -79,13 +87,19 @@ def render(scene, t, dur):
     fade_out = 1 - ease((t - (dur - 0.25)) / 0.25)
     if kind == 'intro':
         paste(fr, logo, W/2, 780, back(t/0.8), 1)
-        text(fr, 'OFERTAS', 1220 + 60*(1-ease((t-0.5)/0.5)), F(SERIF, 130), GOLD2, ease((t-0.5)/0.5))
-        text(fr, 'DE LA SEMANA', 1370 + 60*(1-ease((t-0.75)/0.5)), F(SANS, 78), WHITE, ease((t-0.75)/0.5))
+        text(fr, DATA.get('title', 'OFERTAS'), 1220 + 60*(1-ease((t-0.5)/0.5)), F(SERIF, 130), GOLD2, ease((t-0.5)/0.5))
+        text(fr, DATA.get('subtitle', 'DE LA SEMANA'), 1370 + 60*(1-ease((t-0.75)/0.5)), F(SANS, 78), WHITE, ease((t-0.75)/0.5))
     elif kind == 'offer':
-        ic, cat, name, unit, old, new = scene[2]
+        ic, cat, name, unit, old, new, pct = scene[2]
         slide = (1 - ease(t/0.5)) * W
-        text(fr, cat, 230, F(SANS, 56), GOLD2, ease(t/0.4), dx=slide*0.3)
-        paste(fr, icons[ic], W/2 + slide, 680, 1 + 0.04*t)
+        text(fr, cat, 150, F(SANS, 56), GOLD2, ease(t/0.4), dx=slide*0.3)
+        paste(fr, icons[ic], W/2 + slide, 660, 0.86 + 0.03*t)
+        bs = back((t-0.5)/0.4)
+        if bs > 0:
+            b = Image.new('RGBA', (230, 230), (0, 0, 0, 0)); db = ImageDraw.Draw(b)
+            db.ellipse([0, 0, 229, 229], fill=(214, 48, 49, 255)); f = F(SANS, 64); tx = f'-{pct}%'
+            db.text((115 - db.textlength(tx, font=f)/2, 78), tx, font=f, fill=WHITE)
+            paste(fr, b.rotate(-12, resample=Image.BICUBIC), W/2 + 300 + slide, 360, bs)
         text(fr, name, 1030, F(SANS, 76), WHITE, ease((t-0.3)/0.4), dx=-slide*0.5)
         text(fr, unit, 1130, F(SANS, 52), (200, 206, 230), ease((t-0.4)/0.4))
         a = ease((t-0.6)/0.4)
@@ -99,7 +113,7 @@ def render(scene, t, dur):
         paste(fr, icons['navidad'], W/2, 700, back(t/0.7) * (1 + 0.03*math.sin(t*4)))
         text(fr, '¿Ya encargaste tu', 1080, F(SANS, 70), WHITE, ease((t-0.3)/0.4))
         text(fr, 'CAJA NAVIDEÑA?', 1180, F(SERIF, 104), GOLD2, ease((t-0.5)/0.4))
-        text(fr, 'Armamos la tuya a medida', 1350, F(SANS, 54), (200, 206, 230), ease((t-0.8)/0.4))
+        text(fr, 'Hacé tu pedido', 1350, F(SANS, 54), (200, 206, 230), ease((t-0.8)/0.4))
     elif kind == 'outro':
         paste(fr, logo, W/2, 700, 0.85 * back(t/0.7))
         pill(fr, 'Pedí por WhatsApp', 1130, F(SANS, 70), ease((t-0.4)/0.3), max(0, back((t-0.4)/0.5)))
