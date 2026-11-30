@@ -5871,6 +5871,10 @@ function mostrarResumenBanco(dia, hist){
     const monto = -m.deb;
     const cands = (state.cheques||[]).filter(c=>{
       const n = String(c.numero||'').replace(/\D/g,'').replace(/^0+/,'');
+      // Un cheque no se cobra antes de su fecha de pago (2 días de margen por
+      // fechas mal cargadas): así no se confunden chequeras con el mismo final.
+      const fp = c.fechaPago ? new Date(c.fechaPago+'T12:00:00') : null;
+      if(fp){ fp.setDate(fp.getDate()-2); if(m.fecha < localDateStr(fp)) return false; }
       return n && !usados.has(c.id) && m.num.endsWith(n) && Math.abs((+c.monto||0) - monto) < 0.01;
     });
     const c = cands.find(x=>x.estado!=='cobrado') || cands[0];
