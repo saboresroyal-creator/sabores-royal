@@ -10679,7 +10679,17 @@ async function spUnirCon(productId, catId){
     await catLocalMarcarActivado(l, p);
     toast(`Listo: "${p.name}" a ${money2(nuevo)} y unido con la PC`, 'ok');
   }catch(e){ toast('No se pudo guardar: ' + (e.message||e), 'err'); }
+  renderKeepScroll();
+}
+// Redibuja sin perder el lugar: la página y las listas con data-keep-scroll
+// quedan donde estaban (si no, al corregir un precio vuelve al principio).
+function renderKeepScroll(){
+  const y = window.scrollY;
+  const inner = {};
+  document.querySelectorAll('[data-keep-scroll]').forEach(el => { inner[el.dataset.keepScroll] = el.scrollTop; });
   render();
+  document.querySelectorAll('[data-keep-scroll]').forEach(el => { if(inner[el.dataset.keepScroll] != null) el.scrollTop = inner[el.dataset.keepScroll]; });
+  window.scrollTo(0, y);
 }
 function fmtFechaHora(iso){
   if(!iso) return '—';
@@ -10707,7 +10717,7 @@ function renderSpSyncBox(){
   if(spSyncVerCambios && catLocal === null && !catLocalLoading && !catLocalError) apiLoadCatalogoLocal().then(()=>{ if(spSyncVerCambios) render(); });
   const lista = spSyncVerCambios ? (cambios.length
       ? `<p style="margin-top:8px; opacity:.7;">Estos productos de la PC no están unidos a uno de la App (tienen distinto código o PLU). Tocá <b>Corregir en la App</b>, elegí el producto y queda con el precio nuevo y unido: los próximos cambios ya aparecen solos en Precios PC vs App.</p>
-         <div style="margin-top:6px; max-height:320px; overflow:auto;">${cambios.map((c,i)=>{
+         <div data-keep-scroll="sp-cambios" style="margin-top:6px; max-height:320px; overflow:auto;">${cambios.map((c,i)=>{
            const l = spCatLocalDe(c.nombre);
            const unido = l && l.product_id;
            return `<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:5px 0; border-bottom:1px solid var(--glass-bd);">
@@ -11213,7 +11223,7 @@ async function preciosPCDescartar(starposId, descartar){
   try{
     await adminFetch('/starpos_precios?starpos_id=eq.' + encodeURIComponent(starposId), 'PATCH', {ignorado: descartar});
     r.ignorado = descartar;
-    render();
+    renderKeepScroll();
     toast(descartar ? 'Listo: ya no se compara. Revisá el código de barras en la App o en StarPOS.' : 'Se vuelve a comparar', 'ok');
   }catch(e){
     toast(/ignorado/.test(e.message||'') ? 'Falta correr supabase-migration-precios-pc-v2.sql en Supabase.' : 'No se pudo guardar: ' + e.message, 'err');
