@@ -10501,7 +10501,7 @@ function renderAdminProductosInPlace(){
   const el = document.getElementById('admin-productos-list');
   if(el) el.innerHTML = renderAdminProductos();
 }
-function updateProductPriceInline(productId, field, value){
+function updateProductPriceInline(productId, field, value, silent){
   const p = state.products.find(pr=>pr.id===productId);
   if(!p) return;
   // Al corregir el precio de cliente, si el producto ya tenía un precio
@@ -10526,6 +10526,7 @@ function updateProductPriceInline(productId, field, value){
     }
   }
   else if(field==="wholesalePricePerKg"){ p.wholesalePricePerKg = value.trim()==="" ? null : Math.max(0, Number(value)||0); }
+  if(silent) return p;
   saveState();
   apiSaveProduct(p);
   renderAdminProductosInPlace();
@@ -10961,6 +10962,18 @@ async function apiLoadPreciosPC(){
 function preciosPCCambioReciente(r){
   return r.precio_antes != null && Date.now() - new Date(r.updated_at).getTime() < 7*86400000;
 }
+function preciosPCCambioHoy(r){
+  if(r.precio_antes == null) return false;
+  const d = new Date(r.updated_at), h = new Date();
+  return d.getFullYear() === h.getFullYear() && d.getMonth() === h.getMonth() && d.getDate() === h.getDate();
+}
+// Lo que se pasó a la App desde esta pantalla (para poder deshacer): starpos_id -> {field, antes, ahora}
+const pcUsados = {};
+function preciosPCFiltroActual(){
+  if(state.pcPreciosFiltro) return state.pcPreciosFiltro;
+  // Si hoy cambiaste precios en la PC, se abre directo en esos.
+  return preciosPCFilas().some(x => !x.r.ignorado && preciosPCCambioHoy(x.r)) ? 'hoy' : 'distintos';
+}
 function preciosPCFilas(){
   const ahora = Date.now();
   return (pcPrecios||[])
@@ -10980,17 +10993,21 @@ function preciosPCFilas(){
     }).filter(Boolean);
 }
 function preciosPCFiltradas(){
-  const f = state.pcPreciosFiltro || 'distintos';
+  const f = preciosPCFiltroActual();
   const q = (state.pcPreciosQ || '').trim().toLowerCase();
   return preciosPCFilas().filter(x => {
     if(f === 'descartados') { if(!x.r.ignorado) return false; }
     else if(x.r.ignorado) return false;
-    if(f === 'distintos' && Math.abs(x.dif) < 0.01) return false;
+    if(f === 'distintos' && Math.abs(x.dif) < 0.01 && !pcUsados[x.r.starpos_id]) return false;  // lo recién pasado queda a la vista para poder deshacer
     if(f === 'iguales' && Math.abs(x.dif) >= 0.01) return false;
     if(f === 'cambiados' && !preciosPCCambioReciente(x.r)) return false;
+    if(f === 'hoy' && !preciosPCCambioHoy(x.r)) return false;
     if(q && !((x.p.name||'').toLowerCase().includes(q) || (x.r.nombre||'').toLowerCase().includes(q) || String(x.r.barcode||'').includes(q))) return false;
     return true;
-  }).sort((a, b) => Math.abs(b.pct) - Math.abs(a.pct));
+  }).sort((f === 'hoy' || f === 'cambiados')
+    // los cambios de la PC: el último que cargaste, primero
+    ? (a, b) => String(b.r.updated_at).localeCompare(String(a.r.updated_at))
+    : (a, b) => Math.abs(b.pct) - Math.abs(a.pct));
 }
 function renderAdminPreciosPC(){
   if(pcPrecios === null && !pcPreciosLoading && !pcPreciosError) apiLoadPreciosPC();
@@ -11001,7 +11018,8 @@ function renderAdminPreciosPC(){
   const nDesc = todas.length - filas.length;
   const nDist = filas.filter(x => Math.abs(x.dif) >= 0.01).length;
   const nCamb = filas.filter(x => preciosPCCambioReciente(x.r)).length;
-  const f = state.pcPreciosFiltro || 'distintos';
+  const nHoy = filas.filter(x => preciosPCCambioHoy(x.r)).length;
+  const f = preciosPCFiltroActual();
   const chip = (k, label) => `<button class="chip ${f===k?'active':''}" onclick="state.pcPreciosFiltro='${k}'; render()">${label}</button>`;
   return `
     <div style="padding:10px 16px 0;">
@@ -11017,7 +11035,7 @@ function renderAdminPreciosPC(){
           style="flex:1; background:none; border:none; outline:none; color:var(--white); font-size:14px; padding:10px 0;">
       </div>
       <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; align-items:center;">
-        ${chip('distintos','Precio distinto ('+nDist+')')}${chip('cambiados','Cambiados en la PC esta semana ('+nCamb+')')}${chip('iguales','Iguales ('+(filas.length-nDist)+')')}${chip('todos','Todos ('+filas.length+')')}${nDesc ? chip('descartados','No son el mismo ('+nDesc+')') : ''}
+        ${chip('hoy','Cambiados hoy en la PC ('+nHoy+')')}${chip('distintos','Precio distinto ('+nDist+')')}${chip('cambiados','Cambiados esta semana ('+nCamb+')')}${chip('iguales','Iguales ('+(filas.length-nDist)+')')}${chip('todos','Todos ('+filas.length+')')}${nDesc ? chip('descartados','No son el mismo ('+nDesc+')') : ''}
         <button class="btn-secondary" style="padding:6px 12px; font-size:12px; width:auto;" onclick="pcPrecios=null; spSync=null; apiLoadPreciosPC()">${pcPreciosLoading ? 'Actualizando…' : '↻ Actualizar'}</button>
       </div>
     </div>
@@ -11027,10 +11045,15 @@ function renderAdminPreciosPCInPlace(){
   const el = document.getElementById('preciospc-list');
   if(el) el.innerHTML = renderPreciosPCLista(preciosPCFiltradas());
 }
+const preciosPCAplicables = lista => lista.filter(x => !x.r.ignorado && !x.sinCant && Math.abs(x.dif) >= 0.01);
 function renderPreciosPCLista(lista){
-  if(!lista.length) return `<div class="empty-state"><p>No hay productos con ese filtro.</p></div>`;
-  const fmtD = iso => { const d = new Date(iso), z = n => String(n).padStart(2,'0'); return z(d.getDate())+'/'+z(d.getMonth()+1)+'/'+d.getFullYear(); };
-  return `<p style="padding:6px 16px; font-size:11.5px; color:rgba(255,255,255,0.5);">${lista.length} productos${lista.length>200?' — se muestran los primeros 200, buscá para encontrar el resto':''}</p>` +
+  if(!lista.length) return `<div class="empty-state"><p>${preciosPCFiltroActual() === 'hoy' ? 'Hoy no llegó ningún cambio de precio de la PC. Si cargaste cambios, fijate arriba cuándo fue la última sincronización.' : 'No hay productos con ese filtro.'}</p></div>`;
+  const fmtD = iso => { const d = new Date(iso), z = n => String(n).padStart(2,'0'); return z(d.getDate())+'/'+z(d.getMonth()+1)+'/'+d.getFullYear()+' '+z(d.getHours())+':'+z(d.getMinutes()); };
+  const aplic = preciosPCAplicables(lista);
+  return `<div style="padding:6px 16px; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+      <span style="font-size:11.5px; color:rgba(255,255,255,0.5);">${lista.length} productos${lista.length>200?' — se muestran los primeros 200, buscá para encontrar el resto':''}</span>
+      ${aplic.length ? `<button class="btn-primary" style="padding:8px 14px; font-size:12.5px; width:auto;" onclick="preciosPCUsarTodos()">Pasar a la App el precio PC de los ${aplic.length} distintos de esta lista</button>` : ''}
+    </div>` +
     lista.slice(0,200).map(x => {
       const kg = x.field === 'pricePerKg' ? '/kg' : (x.caja ? ' la caja x' + x.caja : '');
       const porque = x.r.via === 'caja' ? 'el código de la caja cerrada ' + escapeHtml(x.r.barcode||'')
@@ -11054,20 +11077,48 @@ function renderPreciosPCLista(lista){
         <div class="prod-row-v2-bottom" style="justify-content:flex-end; gap:8px; flex-wrap:wrap;">
           ${x.r.ignorado
             ? `<button class="btn-secondary" style="padding:8px 14px; font-size:12.5px; width:auto;" onclick="preciosPCDescartar('${escapeHtml(x.r.starpos_id)}', false)">Sí es el mismo: volver a comparar</button>`
-            : `<button class="btn-secondary" style="padding:8px 14px; font-size:12.5px; width:auto;" onclick="preciosPCDescartar('${escapeHtml(x.r.starpos_id)}', true)">No es el mismo producto</button>
+            : `${pcUsados[x.r.starpos_id] ? `<span style="font-size:12.5px; color:var(--success,#4ade80); align-self:center;">✓ Pasado a la App (antes ${money2(pcUsados[x.r.starpos_id].antes)})</span>
+               <button class="btn-secondary" style="padding:8px 14px; font-size:12.5px; width:auto;" onclick="preciosPCDeshacer('${escapeHtml(x.r.starpos_id)}')">Deshacer</button>` : ''}
+               <button class="btn-secondary" style="padding:8px 14px; font-size:12.5px; width:auto;" onclick="preciosPCDescartar('${escapeHtml(x.r.starpos_id)}', true)">No es el mismo producto</button>
                ${igual || x.sinCant ? '' : `<button class="btn-primary" style="padding:8px 14px; font-size:12.5px;" onclick="preciosPCUsar('${escapeHtml(x.r.starpos_id)}')">Usar precio PC (${money2(x.caja ? Math.round(x.pc / x.caja * 100) / 100 : x.pc)}${x.caja ? ' c/u' : ''})</button>`}`}
         </div>
       </div>`;
     }).join('');
 }
-function preciosPCUsar(starposId){
-  const x = preciosPCFilas().find(y => y.r.starpos_id === starposId); if(!x || x.sinCant) return;
+// Un toque: pasa el precio de la PC a la App (queda el botón Deshacer en la fila).
+function preciosPCAplicar(x){
   // Si en la PC es el precio de la caja, a la App va el precio por unidad.
   const nuevo = x.caja ? Math.round(x.pc / x.caja * 100) / 100 : x.pc;
-  const actual = Number(x.p[x.field]) || 0;
-  const txtCaja = x.caja ? ` (en la PC la caja x${x.caja} sale ${money2(x.pc)})` : '';
-  if(!confirm(`¿Cambiar el precio de "${x.p.name}" en la App de ${money2(actual)} a ${money2(nuevo)}${txtCaja}?`)) return;
-  updateProductPriceInline(x.p.id, x.field, String(nuevo));
+  if(!pcUsados[x.r.starpos_id]) pcUsados[x.r.starpos_id] = {field: x.field, antes: Number(x.p[x.field]) || 0, mayAntes: x.p[x.field === 'price' ? 'wholesalePrice' : 'wholesalePricePerKg']};
+  return updateProductPriceInline(x.p.id, x.field, String(nuevo), true);
+}
+function preciosPCUsar(starposId){
+  const x = preciosPCFilas().find(y => y.r.starpos_id === starposId); if(!x || x.sinCant) return;
+  const p = preciosPCAplicar(x); if(!p) return;
+  saveState(); apiSaveProduct(p);
+  toast('Precio pasado a la App: ' + money2(Number(p[x.field]) || 0), 'ok');
+  renderAdminPreciosPCInPlace();
+}
+async function preciosPCUsarTodos(){
+  const lista = preciosPCAplicables(preciosPCFiltradas());
+  if(!lista.length) return;
+  if(!confirm(`¿Pasar a la App el precio de la PC en ${lista.length} producto${lista.length>1?'s':''}? Después podés deshacer cada uno.`)) return;
+  const prods = lista.map(preciosPCAplicar).filter(Boolean);
+  saveState();
+  renderAdminPreciosPCInPlace();
+  toast(`Guardando ${prods.length} precios…`, 'ok');
+  let err = 0;
+  for(const p of prods){ try{ await apiSaveProduct(p); }catch(e){ err++; } }
+  toast(err ? `Se guardaron ${prods.length-err}; ${err} fallaron, probá de nuevo.` : `Listo: ${prods.length} precios actualizados en la App.`, err ? 'err' : 'ok');
+}
+function preciosPCDeshacer(starposId){
+  const u = pcUsados[starposId]; if(!u) return;
+  const x = preciosPCFilas().find(y => y.r.starpos_id === starposId); if(!x) return;
+  x.p[u.field] = u.antes;
+  x.p[u.field === 'price' ? 'wholesalePrice' : 'wholesalePricePerKg'] = u.mayAntes;
+  delete pcUsados[starposId];
+  saveState(); apiSaveProduct(x.p);
+  toast('Se volvió al precio anterior: ' + money2(u.antes), 'ok');
   renderAdminPreciosPCInPlace();
 }
 async function preciosPCDescartar(starposId, descartar){
