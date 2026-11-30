@@ -11034,7 +11034,7 @@ function renderAdminPreciosPC(){
           oninput="state.pcPreciosQ=this.value; renderAdminPreciosPCInPlace()"
           style="flex:1; background:none; border:none; outline:none; color:var(--white); font-size:14px; padding:10px 0;">
       </div>
-      <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; align-items:center;">
+      <div style="display:flex; gap:6px; flex-wrap:nowrap; overflow-x:auto; margin-top:8px; align-items:center; padding-bottom:2px; white-space:nowrap;">
         ${chip('hoy','Cambiados hoy en la PC ('+nHoy+')')}${chip('distintos','Precio distinto ('+nDist+')')}${chip('cambiados','Cambiados esta semana ('+nCamb+')')}${chip('iguales','Iguales ('+(filas.length-nDist)+')')}${chip('todos','Todos ('+filas.length+')')}${nDesc ? chip('descartados','No son el mismo ('+nDesc+')') : ''}
         <button class="btn-secondary" style="padding:6px 12px; font-size:12px; width:auto;" onclick="pcPrecios=null; spSync=null; apiLoadPreciosPC()">${pcPreciosLoading ? 'Actualizando…' : '↻ Actualizar'}</button>
       </div>
