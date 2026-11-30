@@ -10603,6 +10603,84 @@ async function apiLoadSpSync(){
   spSyncLoading = false;
   if(state.adminTab === 'catalogolocal' || state.adminTab === 'preciospc') render();
 }
+// Fila del catálogo del local (producto de StarPOS) por su nombre.
+function spCatLocalDe(nombre){
+  return (catLocal||[]).find(l => l.nombre === nombre) || (catLocal||[]).find(l => l.nombre_original === nombre) || null;
+}
+// "Corregir en la App": elegir el producto de la App que corresponde a uno de la PC,
+// pasarle el precio nuevo y dejarlos unidos (mismo PLU o código de barras).
+function spCorregirEnApp(i){
+  const c = spSync && spSync.cambios[i]; if(!c) return;
+  if(catLocal === null){ toast('Cargando el catálogo del local, probá en un segundo…', 'ok'); apiLoadCatalogoLocal(); return; }
+  const l = spCatLocalDe(c.nombre);
+  if(!l){ toast('No encuentro "' + c.nombre + '" en el catálogo del local', 'err'); return; }
+  const stop = new Set(['kg','x','de','la','el','en','con','sin','gr','grs','g','ml','cc','y']);
+  const q0 = normText(l.nombre).split(/\s+/).filter(w => w.length > 1 && !stop.has(w) && !/^\d/.test(w)).slice(0, 2).join(' ');
+  document.getElementById('sp-unir-overlay')?.remove();
+  const ov = document.createElement('div');
+  ov.className = 'modal-overlay'; ov.id = 'sp-unir-overlay';
+  ov.onclick = e => { if(e.target === ov) ov.remove(); };
+  ov.innerHTML = `<div class="modal-sheet">
+      <div class="modal-handle"></div>
+      <h3 class="modal-title" style="margin-bottom:6px;">¿Cuál es en la App?</h3>
+      <p style="font-size:13px; color:rgba(255,255,255,0.75); margin-bottom:4px;">En la PC: <b>${escapeHtml(l.nombre)}</b></p>
+      <p style="font-size:13px; color:rgba(255,255,255,0.75); margin-bottom:10px;">Precio nuevo: <b>${money2(Number(l.precio)||c.ahora)}${l.por_peso ? ' el kilo' : ''}</b> · ${l.por_peso ? 'PLU ' + (l.plu||'—') : 'código ' + escapeHtml(l.barcode||'—')}</p>
+      <input id="sp-unir-q" type="search" value="${escapeHtml(q0)}" placeholder="Buscar en la App…"
+        style="width:100%; box-sizing:border-box; background:var(--glass); border:1px solid var(--glass-bd); border-radius:12px; color:var(--white); font-size:15px; padding:10px 12px; margin-bottom:8px;">
+      <div id="sp-unir-lista"></div>
+      <button class="btn-secondary" style="width:100%; margin-top:10px;" onclick="document.getElementById('sp-unir-overlay').remove()">Cancelar</button>
+    </div>`;
+  document.body.appendChild(ov);
+  const pinta = () => {
+    const words = normText(document.getElementById('sp-unir-q').value).split(/\s+/).filter(Boolean);
+    const res = !words.length ? [] : state.products
+      .map(p => { const n = normText(p.name || ''); return {p, hit: words.filter(w => n.includes(w)).length}; })
+      .filter(x => x.hit === words.length)
+      .sort((a, b) => (!!b.p.sellByWeight === !!l.por_peso) - (!!a.p.sellByWeight === !!l.por_peso) || (a.p.name||'').localeCompare(b.p.name||'', 'es'))
+      .slice(0, 40);
+    document.getElementById('sp-unir-lista').innerHTML = !words.length ? '<p style="opacity:.6; font-size:13px;">Escribí parte del nombre.</p>'
+      : !res.length ? '<p style="opacity:.6; font-size:13px;">No encontré productos con esas palabras. Probá con otra.</p>'
+      : res.map(({p}) => {
+          const pr = p.sellByWeight ? money2(p.pricePerKg) + ' /kg' : money2(p.price);
+          return `<button onclick="spUnirCon('${escapeHtml(p.id)}', ${l.id})" style="display:block; width:100%; text-align:left; background:var(--glass); border:1px solid var(--glass-bd); border-radius:10px; color:var(--white); padding:9px 12px; margin-bottom:6px; cursor:pointer;">
+            <b>${escapeHtml(p.name)}</b>${p.hidden ? ' <span class="badge-oculto">OCULTO</span>' : ''}<br>
+            <span style="font-size:12px; opacity:.7;">En la App: ${pr}${p.plu ? ' · PLU ' + p.plu : ''}${p.barcode ? ' · ' + escapeHtml(p.barcode) : ''}</span></button>`;
+        }).join('');
+  };
+  document.getElementById('sp-unir-q').oninput = pinta;
+  pinta();
+}
+async function spUnirCon(productId, catId){
+  const p = state.products.find(x => x.id === productId);
+  const l = (catLocal||[]).find(x => x.id === catId);
+  if(!p || !l) return;
+  const porKg = !!p.sellByWeight;
+  const field = porKg ? 'pricePerKg' : 'price';
+  const nuevo = Number(l.precio) || 0;
+  let aviso = '';
+  if(!!l.por_peso !== porKg) aviso += `\n\nOjo: en ${l.por_peso ? 'la PC' : 'la App'} se vende por kilo y en ${l.por_peso ? 'la App' : 'la PC'} no.`;
+  // Para que quede unido: mismo PLU (por kilo) o mismo código de barras.
+  let setPlu = null, setBarcode = null;
+  if(l.por_peso && porKg && l.plu && Number(p.plu) !== Number(l.plu)){
+    const otro = state.products.find(x => x.id !== p.id && x.sellByWeight && Number(x.plu) === Number(l.plu));
+    if(otro) aviso += `\n\nEl PLU ${l.plu} ya lo tiene "${otro.name}" en la App: no se lo cambio, revisalo.`;
+    else { setPlu = Number(l.plu); if(p.plu) aviso += `\n\nEn la App tiene el PLU ${p.plu} y en la PC el ${l.plu}: le pongo el ${l.plu} (el de la balanza del local).`; }
+  }else if(!l.por_peso && l.barcode && !p.barcode){
+    setBarcode = l.barcode;
+  }
+  if(!confirm(`¿"${p.name}" en la App es "${l.nombre}" de la PC?\n\nPrecio: ${money2(Number(p[field])||0)} → ${money2(nuevo)}${porKg ? ' el kilo' : ''}${aviso}`)) return;
+  updateProductPriceInline(p.id, field, String(nuevo), true);
+  if(setPlu) p.plu = setPlu;
+  if(setBarcode) p.barcode = setBarcode;
+  saveState();
+  document.getElementById('sp-unir-overlay')?.remove();
+  try{
+    await apiSaveProduct(p);
+    await catLocalMarcarActivado(l, p);
+    toast(`Listo: "${p.name}" a ${money2(nuevo)} y unido con la PC`, 'ok');
+  }catch(e){ toast('No se pudo guardar: ' + (e.message||e), 'err'); }
+  render();
+}
 function fmtFechaHora(iso){
   if(!iso) return '—';
   const d = new Date(iso), z = n => String(n).padStart(2,'0');
@@ -10626,8 +10704,17 @@ function renderSpSyncBox(){
       (viejo ? `<br><span style="color:var(--warn);">Hace más de una hora que no sincroniza: fijate que la PC de StarPOS esté prendida y con internet.</span>` : '') +
       (!ultimo.ok ? `<br><span style="color:var(--danger);">El último intento (${fmtFechaHora(ultimo.created_at)}) falló: ${escapeHtml(ultimo.error||'')}</span>` : '');
   }
+  if(spSyncVerCambios && catLocal === null && !catLocalLoading && !catLocalError) apiLoadCatalogoLocal().then(()=>{ if(spSyncVerCambios) render(); });
   const lista = spSyncVerCambios ? (cambios.length
-      ? `<div style="margin-top:8px; max-height:220px; overflow:auto;">${cambios.map(c=>`<div style="display:flex; justify-content:space-between; gap:8px; padding:3px 0; border-bottom:1px solid var(--glass-bd);"><span>${escapeHtml(c.nombre||'')} <span style="opacity:.55;">${fmtFechaHora(c.fecha)}</span></span><span style="white-space:nowrap;">${money2(c.antes)} → <b>${money2(c.ahora)}</b></span></div>`).join('')}</div>`
+      ? `<p style="margin-top:8px; opacity:.7;">Estos productos de la PC no están unidos a uno de la App (tienen distinto código o PLU). Tocá <b>Corregir en la App</b>, elegí el producto y queda con el precio nuevo y unido: los próximos cambios ya aparecen solos en Precios PC vs App.</p>
+         <div style="margin-top:6px; max-height:320px; overflow:auto;">${cambios.map((c,i)=>{
+           const l = spCatLocalDe(c.nombre);
+           const unido = l && l.product_id;
+           return `<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:5px 0; border-bottom:1px solid var(--glass-bd);">
+             <span>${escapeHtml(c.nombre||'')} <span style="opacity:.55;">${fmtFechaHora(c.fecha)}</span><br><span style="white-space:nowrap;">${money2(c.antes)} → <b>${money2(c.ahora)}</b></span></span>
+             ${unido ? `<span style="font-size:12px; color:#4ade80; white-space:nowrap;">✓ Unido</span>`
+               : `<button class="btn-secondary" style="padding:6px 10px; font-size:12px; width:auto; white-space:nowrap;" onclick="spCorregirEnApp(${i})">Corregir en la App</button>`}
+           </div>`; }).join('')}</div>`
       : `<p style="margin-top:6px; opacity:.7;">No hubo cambios de precio en los últimos 7 días.</p>`) : '';
   return box(`${estado}
     <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:8px;">
