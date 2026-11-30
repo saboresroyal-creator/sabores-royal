@@ -5883,7 +5883,9 @@ function mostrarResumenBanco(dia, hist){
   };
   debitos.forEach(m=>{ m.c = match(m); });
   const pendPagados = debitos.filter(m=>m.c && m.c.estado!=='cobrado').sort((a,b)=>b.fecha.localeCompare(a.fecha));
-  const sinCargar = debitos.filter(m=>!m.c).sort((a,b)=>b.fecha.localeCompare(a.fecha));
+  // Solo los últimos 15 días: los de antes suelen ser cheques viejos que nunca se cargaron acá.
+  const lim15 = new Date(fechaRes+'T12:00:00'); lim15.setDate(lim15.getDate()-15);
+  const sinCargar = debitos.filter(m=>!m.c && m.fecha >= localDateStr(lim15)).sort((a,b)=>b.fecha.localeCompare(a.fecha));
   const hoyChq = debitos.filter(m=>m.fecha===fechaRes);
   // Pendientes que deberían haberse debitado (más de 3 días) y el banco no muestra
   const desde = hist && hist.movs.length ? hist.movs[hist.movs.length-1].fecha : fechaRes;
@@ -5919,7 +5921,7 @@ function mostrarResumenBanco(dia, hist){
       hoyChq.length ? tabla([['N°'],['Proveedor'],['Monto',1],['En la Caja']],
         hoyChq.map(m=>fila([[escHtml(m.num)],[escHtml(m.c?m.c.proveedor||'':'—')],[pesos2(-m.deb),1],[m.c ? (m.c.estado==='cobrado'?'<span style="color:var(--green)">✓ cobrado</span>':'<span style="color:var(--gold)">pendiente</span>') : '<span style="color:var(--red)">no está cargado</span>']])))
         : '<p class="hint">Hoy no se debitó ningún cheque.</p>', false)}
-    ${sinCargar.length ? sec(`Débitos de cheques que no encontré en la Caja (${sinCargar.length})`, 'var(--red)',
+    ${sinCargar.length ? sec(`Débitos de cheques de los últimos 15 días que no encontré en la Caja (${sinCargar.length})`, 'var(--red)',
       tabla([['Fecha'],['N°'],['Monto',1]], sinCargar.map(m=>fila([[fmtFecha(m.fecha)],[escHtml(m.num)],[pesos2(-m.deb),1]])))
       + '<p class="hint">Puede ser un cheque sin cargar o cargado con otro número o monto.</p>', false) : ''}
     ${sec(`Pendientes con más de 3 días de vencidos que el banco no debitó (${noDeb.length}) · ${pesos2(noDeb.reduce((a,c)=>a+(+c.monto||0),0))}`, 'var(--muted)',
