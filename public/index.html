@@ -11157,41 +11157,62 @@ function renderAdminPreciosPCInPlace(){
   if(el) el.innerHTML = renderPreciosPCLista(preciosPCFiltradas());
 }
 const preciosPCAplicables = lista => lista.filter(x => !x.r.ignorado && !x.sinCant && Math.abs(x.dif) >= 0.01);
+// Lista compacta tipo tabla: nombre arriba y App | PC | Dif | ✓ abajo. Tocando el nombre se ven los detalles.
+const pcAbiertos = {};
+function preciosPCToggle(id){ pcAbiertos[id] = !pcAbiertos[id]; renderAdminPreciosPCInPlace(); }
 function renderPreciosPCLista(lista){
   if(!lista.length) return `<div class="empty-state"><p>${preciosPCFiltroActual() === 'hoy' ? 'Hoy no llegó ningún cambio de precio de la PC. Si cargaste cambios, fijate arriba cuándo fue la última sincronización.' : 'No hay productos con ese filtro.'}</p></div>`;
   const fmtD = iso => { const d = new Date(iso), z = n => String(n).padStart(2,'0'); return z(d.getDate())+'/'+z(d.getMonth()+1)+'/'+d.getFullYear()+' '+z(d.getHours())+':'+z(d.getMinutes()); };
+  const num = n => Number(n||0).toLocaleString('es-AR',{minimumFractionDigits:2, maximumFractionDigits:2});
   const aplic = preciosPCAplicables(lista);
+  const cols = 'grid-template-columns:1fr 1fr 1fr 44px 44px; gap:6px; align-items:center;';
+  const btn = 'width:40px; height:34px; border-radius:9px; font-size:16px; padding:0; cursor:pointer;';
   return `<div style="padding:6px 16px; display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
-      <span style="font-size:11.5px; color:rgba(255,255,255,0.5);">${lista.length} productos${lista.length>200?' — se muestran los primeros 200, buscá para encontrar el resto':''}</span>
-      ${aplic.length ? `<button class="btn-primary" style="padding:8px 14px; font-size:12.5px; width:auto;" onclick="preciosPCUsarTodos()">Pasar a la App el precio PC de los ${aplic.length} distintos de esta lista</button>` : ''}
+      <span style="font-size:11.5px; color:rgba(255,255,255,0.5);">${lista.length} productos${lista.length>200?' — se muestran los primeros 200, buscá para encontrar el resto':''} · ✓ pasa el precio de la PC a la App · ✕ no es el mismo producto · tocá el nombre para ver detalles</span>
+      ${aplic.length ? `<button class="btn-primary" style="padding:8px 14px; font-size:12.5px; width:auto;" onclick="preciosPCUsarTodos()">Pasar los ${aplic.length} distintos</button>` : ''}
+    </div>
+    <div style="display:grid; ${cols} padding:4px 16px; font-size:11px; color:rgba(255,255,255,0.5); text-transform:uppercase; letter-spacing:.04em;">
+      <span style="text-align:right;">App</span><span style="text-align:right;">PC</span><span style="text-align:right;">Dif.</span><span></span><span></span>
     </div>` +
     lista.slice(0,200).map(x => {
-      const kg = x.field === 'pricePerKg' ? '/kg' : (x.caja ? ' la caja x' + x.caja : '');
-      const porque = x.r.via === 'caja' ? 'el código de la caja cerrada ' + escapeHtml(x.r.barcode||'')
-        : x.r.via === 'plu' ? 'el PLU ' + (x.r.plu||'') : 'el código ' + escapeHtml(x.r.barcode||'');
+      const id = escapeHtml(x.r.starpos_id);
+      const usado = pcUsados[x.r.starpos_id];
       const igual = Math.abs(x.dif) < 0.01;
-      const color = igual ? 'rgba(255,255,255,0.6)' : (x.dif > 0 ? 'var(--warn)' : 'var(--danger)');
-      const pctTxt = x.pc > 0 ? ' (' + (x.pct > 0 ? '+' : '') + (x.pct*100).toLocaleString('es-AR',{minimumFractionDigits:1, maximumFractionDigits:1}) + '%)' : '';
-      const txtDif = igual ? 'Mismo precio' : (x.dif > 0 ? 'App más cara por ' : 'App más barata por ') + money2(Math.abs(x.dif)) + pctTxt;
-      const cambio = x.r.precio_antes != null ? `<p>En la PC cambió de ${money2(x.r.precio_antes)} a ${money2(x.r.precio)} el ${fmtD(x.r.updated_at)}</p>` : '';
-      const pesoRaro = !!x.r.por_peso !== !!x.p.sellByWeight ? `<p style="color:var(--warn);">Ojo: en ${x.r.por_peso ? 'la PC' : 'la App'} se vende por kilo y en ${x.r.por_peso ? 'la App' : 'la PC'} no; el precio puede no ser comparable.</p>` : '';
-      return `<div class="prod-row-v2">
-        <div class="prod-row-v2-top"><div class="prod-row-v2-info" style="margin-left:0;">
-          <h4>${escapeHtml(x.p.name)}${x.p.hidden ? ' <span class="badge-oculto">OCULTO</span>' : ''}</h4>
-          <p>En la PC: <b>${escapeHtml(x.r.nombre||'')}</b></p>
-          <p style="opacity:.7;">Los junté porque tienen ${porque}${x.r.via ? '' : ' (o el mismo PLU)'}. Si no son el mismo producto, uno de los dos tiene mal el código.</p>
-          ${x.sinCant ? `<p style="color:var(--warn);">En la App ese código es el de la caja cerrada, pero no tiene cargada la cantidad de la caja: no se puede comparar.</p>` : ''}
-          <p><b>App ${money2(x.app)}${kg}</b> · <b>PC ${money2(x.pc)}${kg}</b>${x.r.precio_cantidad ? ' (llevando ' + x.r.cantidad_min + ': ' + money2(x.r.precio_cantidad) + ' c/u)' : ''}</p>
-          <p style="color:${color}; font-weight:600;">${txtDif}</p>
-          ${cambio}${pesoRaro}
-        </div></div>
-        <div class="prod-row-v2-bottom" style="justify-content:flex-end; gap:8px; flex-wrap:wrap;">
-          ${x.r.ignorado
-            ? `<button class="btn-secondary" style="padding:8px 14px; font-size:12.5px; width:auto;" onclick="preciosPCDescartar('${escapeHtml(x.r.starpos_id)}', false)">Sí es el mismo: volver a comparar</button>`
-            : `${pcUsados[x.r.starpos_id] ? `<span style="font-size:12.5px; color:var(--success,#4ade80); align-self:center;">✓ Pasado a la App (antes ${money2(pcUsados[x.r.starpos_id].antes)})</span>
-               <button class="btn-secondary" style="padding:8px 14px; font-size:12.5px; width:auto;" onclick="preciosPCDeshacer('${escapeHtml(x.r.starpos_id)}')">Deshacer</button>` : ''}
-               <button class="btn-secondary" style="padding:8px 14px; font-size:12.5px; width:auto;" onclick="preciosPCDescartar('${escapeHtml(x.r.starpos_id)}', true)">No es el mismo producto</button>
-               ${igual || x.sinCant ? '' : `<button class="btn-primary" style="padding:8px 14px; font-size:12.5px;" onclick="preciosPCUsar('${escapeHtml(x.r.starpos_id)}')">Usar precio PC (${money2(x.caja ? Math.round(x.pc / x.caja * 100) / 100 : x.pc)}${x.caja ? ' c/u' : ''})</button>`}`}
+      const color = igual ? 'rgba(255,255,255,0.45)' : (x.dif > 0 ? 'var(--warn)' : 'var(--danger)');
+      const kg = x.field === 'pricePerKg' ? ' /kg' : (x.caja ? ' caja x' + x.caja : '');
+      const pesoRaro = !!x.r.por_peso !== !!x.p.sellByWeight;
+      const aviso = x.sinCant || pesoRaro ? ' <span title="Revisar detalles" style="color:var(--warn);">⚠</span>' : '';
+      let accion1, accion2;
+      if(x.r.ignorado){
+        accion1 = ''; accion2 = `<button class="btn-secondary" style="${btn}" title="Sí es el mismo: volver a comparar" onclick="preciosPCDescartar('${id}', false)">↺</button>`;
+      }else{
+        accion1 = usado ? `<button class="btn-secondary" style="${btn}" title="Deshacer (antes ${money2(usado.antes)})" onclick="preciosPCDeshacer('${id}')">↶</button>`
+          : (igual || x.sinCant) ? `<span style="text-align:center; color:#4ade80;">${igual ? '✓' : ''}</span>`
+          : `<button class="btn-primary" style="${btn}" title="Usar precio PC" onclick="preciosPCUsar('${id}')">✓</button>`;
+        accion2 = `<button class="btn-secondary" style="${btn} opacity:.7;" title="No es el mismo producto" onclick="preciosPCDescartar('${id}', true)">✕</button>`;
+      }
+      let detalle = '';
+      if(pcAbiertos[x.r.starpos_id]){
+        const porque = x.r.via === 'caja' ? 'el código de la caja cerrada ' + escapeHtml(x.r.barcode||'')
+          : x.r.via === 'plu' ? 'el PLU ' + (x.r.plu||'') : 'el código ' + escapeHtml(x.r.barcode||'');
+        detalle = `<div style="font-size:12px; color:rgba(255,255,255,0.7); padding:4px 0 2px; line-height:1.45;">
+          En la PC: <b>${escapeHtml(x.r.nombre||'')}</b><br>
+          Unidos por ${porque}${x.r.via ? '' : ' (o el mismo PLU)'}.${x.caja ? ' En la PC es el precio de la caja x' + x.caja + '; a la App va ' + money2(Math.round(x.pc / x.caja * 100) / 100) + ' c/u.' : ''}
+          ${x.r.precio_cantidad ? '<br>Llevando ' + x.r.cantidad_min + ': ' + money2(x.r.precio_cantidad) + ' c/u.' : ''}
+          ${x.r.precio_antes != null ? '<br>En la PC cambió de ' + money2(x.r.precio_antes) + ' a ' + money2(x.r.precio) + ' el ' + fmtD(x.r.updated_at) + '.' : ''}
+          ${usado ? '<br><span style="color:#4ade80;">Pasado a la App (antes ' + money2(usado.antes) + ').</span>' : ''}
+          ${x.sinCant ? '<br><span style="color:var(--warn);">En la App ese código es el de la caja cerrada pero no tiene cargada la cantidad de la caja: no se puede comparar.</span>' : ''}
+          ${pesoRaro ? '<br><span style="color:var(--warn);">En ' + (x.r.por_peso ? 'la PC' : 'la App') + ' se vende por kilo y en ' + (x.r.por_peso ? 'la App' : 'la PC') + ' no: el precio puede no ser comparable.</span>' : ''}
+        </div>`;
+      }
+      return `<div style="padding:7px 16px; border-bottom:1px solid var(--glass-bd);${usado ? ' background:rgba(74,222,128,0.07);' : ''}">
+        <div onclick="preciosPCToggle('${id}')" style="font-size:13px; font-weight:600; color:var(--white); cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${escapeHtml(x.p.name)}${x.p.hidden ? ' <span class="badge-oculto">OCULTO</span>' : ''}${aviso}<span style="font-weight:400; opacity:.5; font-size:11px;">${kg}</span></div>
+        ${detalle}
+        <div style="display:grid; ${cols} margin-top:3px; font-size:13px; font-variant-numeric:tabular-nums;">
+          <span style="text-align:right;${usado ? ' color:#4ade80; font-weight:700;' : ''}">${num(x.app)}</span>
+          <span style="text-align:right;">${num(x.pc)}</span>
+          <span style="text-align:right; color:${color}; font-weight:700;">${igual ? '0' : (x.dif > 0 ? '+' : '−') + num(Math.abs(x.dif))}</span>
+          ${accion1 || '<span></span>'}${accion2}
         </div>
       </div>`;
     }).join('');
