@@ -2896,10 +2896,23 @@ function render(){
   else if(r.screen==="premios") html = renderPremios();
   else if(r.screen==="mayorista") html = renderMayoristaSignup();
   else html = renderHome();
+  // Si se redibuja la misma pantalla (las actualizaciones automáticas cada 30 s,
+  // o después de guardar algo) no se pierde el lugar: ni la página ni las listas
+  // con data-keep-scroll vuelven al principio. Al cambiar de pantalla, nav() sube.
+  const vistaKey = r.screen + '|' + (r.screen === 'admin' ? state.adminTab : (r.section || r.id || ''));
+  const mismaVista = vistaKey === _lastVistaKey;
+  _lastVistaKey = vistaKey;
+  const y = window.scrollY, inner = {};
+  if(mismaVista) document.querySelectorAll('[data-keep-scroll]').forEach(el => { inner[el.dataset.keepScroll] = el.scrollTop; });
   app.innerHTML = html + (["admin","voucher-view","price-list-view","mayorista"].includes(r.screen) ? "" : renderBottomNav());
   bindDynamic();
   syncAdminHeaderHeight();
+  if(mismaVista){
+    document.querySelectorAll('[data-keep-scroll]').forEach(el => { if(inner[el.dataset.keepScroll] != null) el.scrollTop = inner[el.dataset.keepScroll]; });
+    if(window.scrollY !== y) window.scrollTo(0, y);
+  }
 }
+let _lastVistaKey = null;
 // El encabezado del admin (título + secciones + solapas) queda fijo arriba;
 // las barras fijas de cada solapa (buscadores, filtros) se pegan justo debajo
 // usando la altura medida en --admin-hdr.
@@ -11104,7 +11117,8 @@ function preciosPCFiltradas(){
   }).sort((f === 'hoy' || f === 'cambiados')
     // los cambios de la PC: el último que cargaste, primero
     ? (a, b) => String(b.r.updated_at).localeCompare(String(a.r.updated_at))
-    : (a, b) => Math.abs(b.pct) - Math.abs(a.pct));
+    // lo recién pasado a la App queda en su lugar (no salta al final de la lista)
+    : (a, b) => Math.abs(pcUsados[b.r.starpos_id] ? pcUsados[b.r.starpos_id].pct : b.pct) - Math.abs(pcUsados[a.r.starpos_id] ? pcUsados[a.r.starpos_id].pct : a.pct));
 }
 function renderAdminPreciosPC(){
   if(pcPrecios === null && !pcPreciosLoading && !pcPreciosError) apiLoadPreciosPC();
@@ -11186,7 +11200,7 @@ function renderPreciosPCLista(lista){
 function preciosPCAplicar(x){
   // Si en la PC es el precio de la caja, a la App va el precio por unidad.
   const nuevo = x.caja ? Math.round(x.pc / x.caja * 100) / 100 : x.pc;
-  if(!pcUsados[x.r.starpos_id]) pcUsados[x.r.starpos_id] = {field: x.field, antes: Number(x.p[x.field]) || 0, mayAntes: x.p[x.field === 'price' ? 'wholesalePrice' : 'wholesalePricePerKg']};
+  if(!pcUsados[x.r.starpos_id]) pcUsados[x.r.starpos_id] = {field: x.field, antes: Number(x.p[x.field]) || 0, mayAntes: x.p[x.field === 'price' ? 'wholesalePrice' : 'wholesalePricePerKg'], pct: x.pct};
   return updateProductPriceInline(x.p.id, x.field, String(nuevo), true);
 }
 function preciosPCUsar(starposId){
