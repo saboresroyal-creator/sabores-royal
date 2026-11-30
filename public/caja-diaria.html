@@ -680,6 +680,14 @@ tr:hover td { background:var(--surface2); }
   </div>
 
   <div id="chequesVistaCheques">
+  <!-- Resumen del banco: cruza los cheques que debitó el banco con los cargados -->
+  <div class="card mb16" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+    <div>
+      <div class="card-title" style="margin-bottom:4px;"><div class="dot"></div>RESUMEN DEL BANCO</div>
+      <div class="hint" style="margin:0;">Subí el "Movimientos.xls" de BBVA: te muestra el saldo, lo que entró y qué cheques pagó el banco que acá siguen pendientes. No marca nada solo.</div>
+    </div>
+    <button class="btn btn-gold btn-sm" onclick="abrirResumenBanco()">🏦 Importar resumen del banco</button>
+  </div>
   <!-- Calendario de vencimientos -->
   <div class="card mb16">
     <div class="card-title" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;row-gap:8px;">
@@ -5774,6 +5782,149 @@ function renderFinales() {
       }
     }
   });
+}
+
+// ── RESUMEN DEL BANCO (BBVA "Movimientos.xls") ──
+// Solo lee y muestra: el archivo no se guarda en ningún lado y los cheques se
+// siguen marcando a mano (cada uno tiene su botón "Cobrado" en la ventana).
+// Hoja 1 = movimientos del día (el más nuevo primero; "Saldo Parcial" es el
+// saldo antes de ese renglón). Hoja 2 = últimos 60 días. Los cheques propios
+// debitados tienen código 005. En la Caja los números se cargan con los
+// últimos 4 o 5 dígitos, así que se cruza por final del número + monto.
+const BANCO_CTA_PRESTAMO = '434588';   // cuenta propia con la plata del préstamo
+function abrirResumenBanco(){
+  const i = document.createElement('input');
+  i.type = 'file'; i.accept = '.xls,.xlsx';
+  i.onchange = ()=>{ if(i.files[0]) leerResumenBanco(i.files[0]); };
+  i.click();
+}
+function bancoNum(v){
+  if(typeof v === 'number') return v;
+  const t = String(v||'').trim();
+  if(!t) return 0;
+  return t.includes(',') ? parseArNumber(t) : (parseFloat(t) || 0);
+}
+function bancoFechaIso(v){
+  const m = String(v||'').match(/^(\d{2})[-\/](\d{2})[-\/](\d{4})/);
+  return m ? `${m[3]}-${m[2]}-${m[1]}` : '';
+}
+function bancoLeerHoja(ws){
+  const rows = XLSX.utils.sheet_to_json(ws, {header:1, raw:true, defval:''});
+  const meta = {};
+  let h = -1;
+  for(let r=0; r<rows.length; r++){
+    const a = String(rows[r][0]||'').trim();
+    if(/^cuenta/i.test(a)) meta.cuenta = String(rows[r][1]||'').trim();
+    if(/^saldo/i.test(a)) meta.saldo = bancoNum(rows[r][1]);
+    if(/^movimientos de/i.test(a)) meta.periodo = String(rows[r][1]||'').trim();
+    if(/^fecha$/i.test(a) && rows[r].some(x=>/concepto/i.test(String(x)))){ h = r; break; }
+  }
+  if(h < 0) return null;
+  const cab = rows[h].map(x=>String(x).trim());
+  const col = re => cab.findIndex(x=>re.test(x));
+  const ci = {concepto: col(/concepto/i), codigo: col(/^c.digo/i), num: col(/cheque|documento/i),
+    cred: col(/^cr.dito/i), deb: col(/^d.bito/i), saldo: col(/saldo parcial/i)};
+  const movs = rows.slice(h+1).filter(r=>String(r[0]||'').trim()).map(r=>({
+    fecha: bancoFechaIso(r[0]), concepto: String(r[ci.concepto]||'').trim(), codigo: String(r[ci.codigo]||'').trim(),
+    num: String(r[ci.num]||'').replace(/\.0+$/,'').replace(/\D/g,''),
+    cred: bancoNum(r[ci.cred]), deb: bancoNum(r[ci.deb]), saldo: ci.saldo>=0 ? bancoNum(r[ci.saldo]) : null
+  }));
+  return {meta, movs};
+}
+async function leerResumenBanco(file){
+  let wb;
+  try{ wb = XLSX.read(await file.arrayBuffer(), {type:'array'}); }
+  catch(e){ alert('No se pudo leer el archivo: ' + e.message); return; }
+  const dia = wb.SheetNames[0] ? bancoLeerHoja(wb.Sheets[wb.SheetNames[0]]) : null;
+  const hist = wb.SheetNames[1] ? bancoLeerHoja(wb.Sheets[wb.SheetNames[1]]) : null;
+  if(!dia || !dia.movs.length){ alert('No encontré movimientos en ese archivo. ¿Es el "Movimientos.xls" del banco?'); return; }
+  mostrarResumenBanco(dia, hist);
+}
+// Botón "Cobrado" de la ventana del resumen: marca ese cheque solo.
+function bancoMarcarCobrado(btn, id){
+  setChequeEstado(id, 'cobrado');
+  const ok = document.createElement('span');
+  ok.style.color = 'var(--green)'; ok.textContent = '✓ Cobrado';
+  btn.replaceWith(ok);
+}
+function mostrarResumenBanco(dia, hist){
+  const movs = dia.movs, fechaRes = movs[0].fecha;
+  const esChq = m => m.codigo==='005' && m.deb < 0;
+  // Saldo: el más viejo es el último renglón; su "Saldo Parcial" es el saldo de arranque.
+  const ini = movs[movs.length-1].saldo;
+  const sumCred = movs.reduce((a,m)=>a+m.cred,0), sumDeb = movs.reduce((a,m)=>a+m.deb,0);
+  const fin = r2((ini||0) + sumCred + sumDeb);
+  const cierra = ini!=null && dia.meta.saldo!=null && Math.abs(fin - dia.meta.saldo) < 0.01;
+  // Qué entró
+  const grupo = m => esChq(m) ? 'chq'
+    : m.concepto.includes(BANCO_CTA_PRESTAMO) ? 'prestamo'
+    : /MAESTRO|MAE-ACRED|ARGEN|MASTERCARD|VISA|CUPON|PRISMA|PAYWAY|FISERV|FIRST DATA/i.test(m.concepto) ? 'tarj'
+    : /COELSA|BANEL|TRANSF/i.test(m.concepto) && m.cred > 0 ? 'trf' : 'otro';
+  const G = {}; movs.forEach(m=>{ const k = grupo(m); const g = G[k] || (G[k] = {n:0, t:0, l:[]}); g.n++; g.t += m.cred + m.deb; g.l.push(m); });
+  const tarjPor = {};
+  (G.tarj ? G.tarj.l : []).forEach(m=>{ const k = /MAESTRO|MAE-ACRED/i.test(m.concepto) ? 'Maestro' : /ARGEN|MASTERCARD/i.test(m.concepto) ? 'Mastercard' : /VISA/i.test(m.concepto) ? 'Visa' : 'Otras'; tarjPor[k] = (tarjPor[k]||0) + m.cred + m.deb; });
+  // Cheques debitados (hoy + últimos 60 días), sin repetir
+  const vistos = new Set(), debitos = [];
+  [...movs, ...(hist ? hist.movs : [])].filter(esChq).forEach(m=>{ const k = m.fecha+'|'+m.num+'|'+m.deb; if(!vistos.has(k)){ vistos.add(k); debitos.push(m); } });
+  const usados = new Set();
+  const match = m => {
+    const monto = -m.deb;
+    const cands = (state.cheques||[]).filter(c=>{
+      const n = String(c.numero||'').replace(/\D/g,'').replace(/^0+/,'');
+      return n && !usados.has(c.id) && m.num.endsWith(n) && Math.abs((+c.monto||0) - monto) < 0.01;
+    });
+    const c = cands.find(x=>x.estado!=='cobrado') || cands[0];
+    if(c) usados.add(c.id);
+    return c || null;
+  };
+  debitos.forEach(m=>{ m.c = match(m); });
+  const pendPagados = debitos.filter(m=>m.c && m.c.estado!=='cobrado').sort((a,b)=>b.fecha.localeCompare(a.fecha));
+  const sinCargar = debitos.filter(m=>!m.c).sort((a,b)=>b.fecha.localeCompare(a.fecha));
+  const hoyChq = debitos.filter(m=>m.fecha===fechaRes);
+  // Pendientes que deberían haberse debitado (más de 3 días) y el banco no muestra
+  const desde = hist && hist.movs.length ? hist.movs[hist.movs.length-1].fecha : fechaRes;
+  const lim = new Date(fechaRes+'T12:00:00'); lim.setDate(lim.getDate()-3);
+  const limIso = localDateStr(lim);
+  const noDeb = (state.cheques||[]).filter(c=>c.estado==='pendiente' && !usados.has(c.id) && c.fechaPago && c.fechaPago>=desde && c.fechaPago<limIso)
+    .sort((a,b)=>a.fechaPago.localeCompare(b.fechaPago));
+  const idJs = id => JSON.stringify(id).replace(/"/g,'&quot;');
+  const fila = (cols) => `<tr>${cols.map(([v,num])=>`<td${num?' class="num"':''}>${v}</td>`).join('')}</tr>`;
+  const tabla = (cab, filas) => `<div style="overflow-x:auto;max-height:300px;overflow-y:auto;"><table><thead><tr>${cab.map(([t,num])=>`<th${num?' class="num"':''}>${t}</th>`).join('')}</tr></thead><tbody>${filas.join('')}</tbody></table></div>`;
+  const sec = (titulo, color, cuerpo, abierto) => `<details ${abierto?'open':''} style="margin-top:14px;"><summary style="cursor:pointer;font-weight:700;color:${color};">${titulo}</summary><div style="margin-top:8px;">${cuerpo}</div></details>`;
+  const linea = (t, v, color) => `<div style="display:flex;justify-content:space-between;gap:10px;padding:3px 0;"><span>${t}</span><b style="font-family:var(--mono);${color?'color:'+color+';':''}">${pesos2(v)}</b></div>`;
+  const negocio = (G.tarj ? G.tarj.t : 0) + (G.trf ? G.trf.t : 0);
+  const html = `<h2>🏦 Resumen del banco · ${fmtFecha(fechaRes)}</h2>
+    <p class="hint">Cuenta ${escHtml(dia.meta.cuenta||'')}. ${cierra ? '✓ Los movimientos cierran exacto con el saldo del banco.' : '⚠️ Los movimientos no cierran con el saldo que informa el banco: revisá el archivo.'}</p>
+    <div class="card" style="padding:12px;margin-top:8px;">
+      ${linea('Saldo al empezar el día', ini||0)}
+      ${G.tarj ? linea(`Tarjetas (${Object.entries(tarjPor).map(([k,v])=>k+' '+pesos2(v)).join(' · ')})`, G.tarj.t, 'var(--green)') : ''}
+      ${G.trf ? linea(`Transferencias de clientes (${G.trf.n})`, G.trf.t, 'var(--green)') : ''}
+      ${G.prestamo ? linea('Pasado desde la cuenta del préstamo (no es venta)', G.prestamo.t, 'var(--gold)') : ''}
+      ${G.otro ? linea(`Otros movimientos (${G.otro.n})`, G.otro.t) : ''}
+      ${G.chq ? linea(`Cheques debitados (${G.chq.n})`, G.chq.t, 'var(--red)') : ''}
+      <div class="divider" style="margin:6px 0;"></div>
+      ${linea('Saldo al final del día', dia.meta.saldo!=null ? dia.meta.saldo : fin, 'var(--gold)')}
+      <div class="hint" style="margin:4px 0 0;">Entró del negocio: <b>${pesos2(negocio)}</b>${G.prestamo ? ` · sin la plata del préstamo, el saldo habría cerrado en <b>${pesos2(r2((dia.meta.saldo!=null?dia.meta.saldo:fin) - G.prestamo.t))}</b>` : ''}</div>
+    </div>
+    ${sec(`Pagados por el banco que acá siguen pendientes (${pendPagados.length}) · ${pesos2(pendPagados.reduce((a,m)=>a-m.deb,0))}`, 'var(--gold)',
+      pendPagados.length ? tabla([['Debitado'],['N°'],['Proveedor'],['Monto',1],['Fecha de pago'],['']],
+        pendPagados.map(m=>fila([[fmtFecha(m.fecha)],[escHtml(m.num)],[escHtml(m.c.proveedor||'')],[pesos2(-m.deb),1],[m.c.fechaPago?fmtFecha(m.c.fechaPago):'-'],
+          [`<button class="btn btn-green btn-sm" onclick="bancoMarcarCobrado(this, ${idJs(m.c.id)})">Cobrado</button>`]])))
+        : '<p class="hint">Ninguno: todo lo que pagó el banco ya está marcado como cobrado.</p>', true)}
+    ${sec(`Cheques debitados hoy (${hoyChq.length})`, 'var(--text)',
+      hoyChq.length ? tabla([['N°'],['Proveedor'],['Monto',1],['En la Caja']],
+        hoyChq.map(m=>fila([[escHtml(m.num)],[escHtml(m.c?m.c.proveedor||'':'—')],[pesos2(-m.deb),1],[m.c ? (m.c.estado==='cobrado'?'<span style="color:var(--green)">✓ cobrado</span>':'<span style="color:var(--gold)">pendiente</span>') : '<span style="color:var(--red)">no está cargado</span>']])))
+        : '<p class="hint">Hoy no se debitó ningún cheque.</p>', false)}
+    ${sinCargar.length ? sec(`Débitos de cheques que no encontré en la Caja (${sinCargar.length})`, 'var(--red)',
+      tabla([['Fecha'],['N°'],['Monto',1]], sinCargar.map(m=>fila([[fmtFecha(m.fecha)],[escHtml(m.num)],[pesos2(-m.deb),1]])))
+      + '<p class="hint">Puede ser un cheque sin cargar o cargado con otro número o monto.</p>', false) : ''}
+    ${sec(`Pendientes con más de 3 días de vencidos que el banco no debitó (${noDeb.length}) · ${pesos2(noDeb.reduce((a,c)=>a+(+c.monto||0),0))}`, 'var(--muted)',
+      noDeb.length ? tabla([['Fecha de pago'],['N°'],['Proveedor'],['Monto',1]], noDeb.map(c=>fila([[fmtFecha(c.fechaPago)],[escHtml(c.numero||'')],[escHtml(c.proveedor||'')],[pesos2(+c.monto||0),1]])))
+        + '<p class="hint">El proveedor todavía no los depositó, son de otra chequera o están cargados con otro número o monto. Si los depositan juntos, salen de golpe.</p>'
+        : '<p class="hint">Ninguno.</p>', false)}
+    <div class="modal-actions"><button class="btn btn-ghost bancoCerrar">Cerrar</button></div>`;
+  const m = cajaModal(html, 'ancho');
+  m.querySelector('.bancoCerrar').onclick = ()=>m.remove();
 }
 
 // ── IMPORTAR CHEQUES DESDE EXCEL ──
