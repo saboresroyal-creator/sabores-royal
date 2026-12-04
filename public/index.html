@@ -844,7 +844,8 @@ function renderCeliaco(){
 
 /* ---------- SECTION META ---------- */
 const LOW_STOCK_THRESHOLD = 5;
-function isLowStock(p){ return !p.sellByWeight && p.stock<=(typeof spStockMinimo==='function' ? spStockMinimo(p) : LOW_STOCK_THRESHOLD); }
+// Los ocultos sin stock (los cargados desde StarPOS para comparar precios) no cuentan como stock bajo.
+function isLowStock(p){ return !p.sellByWeight && !(p.hidden && p.stock<=0) && p.stock<=(typeof spStockMinimo==='function' ? spStockMinimo(p) : LOW_STOCK_THRESHOLD); }
 // p.photo queda como data: (el blob local) cuando apiSaveProduct no logró
 // subirla al servidor — se ve bien en ESTE navegador (es la foto tal cual
 // se sacó) pero nunca llegó a Supabase, así que en la app de clientes no
@@ -1290,7 +1291,8 @@ async function apiSyncProducts(){
     let data = [];
     let offset = 0;
     while(true){
-      const page = await supaFetch(`/products?select=*&order=id.asc&limit=${pageSize}&offset=${offset}`, 'GET');
+      // Los clientes no descargan los productos ocultos (hay muchos cargados solo para comparar con la PC).
+      const page = await supaFetch(`/products?select=*${IS_ADMIN_APP ? '' : '&hidden=eq.false'}&order=id.asc&limit=${pageSize}&offset=${offset}`, 'GET');
       if(!page || page.length===0) break;
       data = data.concat(page);
       if(page.length < pageSize) break;
@@ -11292,6 +11294,7 @@ function renderAdminCatalogoLocal(){
   return `
     <div style="padding:10px 16px 0;">
       <p style="font-size:12px; color:rgba(255,255,255,0.6); margin-bottom:8px;">Productos de StarPOS que no están en la tienda (${pend} pendientes). La Caja ya los cobra; tocá <b>Activar</b> para pasarlos a la tienda.</p>
+      ${renderEmparejarBox()}
       ${renderSpSyncBox()}
     </div>
     <div style="padding:8px 16px 6px; position:sticky; top:var(--admin-hdr,0px); z-index:10; background:var(--navy2);">
@@ -11372,6 +11375,204 @@ async function catLocalMarcarActivado(l, product){
     l.product_id = product._apiId;
     if(state.adminTab === 'catalogolocal') render();
   }catch(e){ toast('El producto se creó, pero no se pudo marcar en el catálogo del local: '+e.message, 'err'); }
+}
+
+/* ---------- EMPAREJAR StarPOS con la App ----------
+   Para que Precios PC vs App compare todo: cada producto de la PC tiene que
+   estar en la App con el mismo código de barras (o PLU si va por kilo).
+   - Uno por uno: se muestra el de la PC con los parecidos de la App; "Es este"
+     le pone el código de la PC al de la App (el precio no se toca: la
+     diferencia aparece en Precios PC vs App). Si no está: "Crear oculto".
+   - De una: los que no tienen parecido se crean ocultos (los clientes no
+     los ven ni los descargan). */
+const EMP_STOP = new Set(['kg','x','de','la','el','en','con','sin','gr','grs','g','ml','cc','y','por','un','una','los','las','del','al']);
+function empTokens(s){ return normText(s).replace(/[^a-z0-9ñ ]/g,' ').split(/\s+/).filter(w => w.length > 1 && !EMP_STOP.has(w)); }
+function empTieneCodigo(l){ return l.por_peso ? !!l.plu : !!l.barcode; }
+function empPendientes(){
+  return (catLocal||[]).filter(l => !l.product_id && !l.oculto_caja && empTieneCodigo(l));
+}
+function empHace(dias){ return new Date(Date.now() - dias*864e5).toISOString().slice(0,10); }
+function empAptosParaCrear(dias){
+  const desde = dias ? empHace(dias) : null;
+  return empPendientes().filter(l => !l.posible_duplicado && (!desde || (l.ultima_venta && l.ultima_venta >= desde)));
+}
+function renderEmparejarBox(){
+  if(!catLocal) return '';
+  const pend = empPendientes();
+  const sinCod = (catLocal||[]).filter(l => !l.product_id && !l.oculto_caja && !empTieneCodigo(l)).length;
+  const dups = pend.filter(l => l.posible_duplicado).length;
+  const c90 = empAptosParaCrear(90).length, cTodos = empAptosParaCrear(0).length;
+  if(!pend.length) return `<div style="margin-bottom:10px; padding:10px 12px; border-radius:12px; background:var(--glass); border:1px solid var(--glass-bd); font-size:12.5px;">✓ Todos los productos de la PC con código ya están emparejados con la App.${sinCod ? ' ('+sinCod+' no tienen código ni PLU en StarPOS: no se pueden comparar.)' : ''}</div>`;
+  return `<div style="margin-bottom:10px; padding:12px; border-radius:12px; background:var(--glass); border:1px solid var(--gold); font-size:12.5px; color:rgba(255,255,255,0.85);">
+    <b style="color:var(--goldlight);">Emparejar la PC con la App</b> — faltan <b>${pend.length}</b> productos de la PC en la App${dups ? ' (' + dups + ' parecen ser uno que ya está en la App, sin código)' : ''}. Hasta que estén, Precios PC vs App no los puede comparar.
+    <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
+      <button class="btn-primary" style="width:auto; padding:9px 14px; font-size:12.5px;" onclick="empAbrir()">Emparejar uno por uno</button>
+      ${c90 ? `<button class="btn-secondary" style="width:auto; padding:9px 14px; font-size:12.5px;" onclick="empCrearTodos(90)">Cargar ocultos los vendidos en 90 días (${c90})</button>` : ''}
+      ${cTodos > c90 ? `<button class="btn-secondary" style="width:auto; padding:9px 14px; font-size:12.5px;" onclick="empCrearTodos(0)">Cargar ocultos todos (${cTodos})</button>` : ''}
+    </div>
+    <p style="font-size:11.5px; opacity:.6; margin-top:8px;">"Cargar ocultos" crea en la App los que no se parecen a ninguno (los clientes no los ven), con el precio y el código de la PC. Los que parecen repetidos quedan para "uno por uno".${sinCod ? ' ' + sinCod + ' no tienen código ni PLU en StarPOS y se dejan de lado.' : ''}</p>
+  </div>`;
+}
+let emp = null;   // {cola, i, q}
+let _empIdx = null;
+function empIndice(){
+  if(_empIdx && _empIdx.n === state.products.length) return _empIdx.list;
+  const unidos = new Set((catLocal||[]).filter(l => l.product_id).map(l => Number(l.product_id)));
+  (pcPrecios||[]).forEach(r => unidos.add(Number(r.product_id)));
+  const list = state.products.map(p => ({p, t: new Set(empTokens(p.name)), unido: unidos.has(p._apiId)}));
+  _empIdx = {n: state.products.length, list};
+  return list;
+}
+function empCandidatos(l, q){
+  const idx = empIndice();
+  if(q){
+    const ws = empTokens(q);
+    if(!ws.length) return [];
+    return idx.filter(x => ws.every(w => [...x.t].some(t => t.startsWith(w)))).slice(0, 25);
+  }
+  const ws = empTokens(l.nombre);
+  const res = [];
+  idx.forEach(x => {
+    let hit = 0; ws.forEach(w => { if(x.t.has(w)) hit++; else if(w.length > 3 && [...x.t].some(t => t.startsWith(w) || w.startsWith(t) && t.length > 3)) hit += 0.6; });
+    let score = ws.length ? hit / Math.max(ws.length, x.t.size * 0.8) : 0;
+    if(x.p._apiId === Number(l.posible_duplicado)) score += 2;
+    if(!!x.p.sellByWeight === !!l.por_peso) score += 0.1;
+    if(x.unido) score -= 0.3;
+    if(score >= 0.3) res.push({...x, score});
+  });
+  return res.sort((a, b) => b.score - a.score).slice(0, 6);
+}
+function empAbrir(){
+  const cola = empPendientes().sort((a, b) => (!!b.posible_duplicado - !!a.posible_duplicado) || String(b.ultima_venta||'').localeCompare(String(a.ultima_venta||'')));
+  if(!cola.length){ toast('No quedan productos para emparejar', 'ok'); return; }
+  emp = {cola, i: 0, q: '', hechos: 0};
+  empPintar();
+}
+function empCerrar(){ document.getElementById('emp-overlay')?.remove(); emp = null; render(); }
+function empPintar(){
+  if(!emp) return;
+  while(emp.i < emp.cola.length && emp.cola[emp.i].product_id) emp.i++;
+  if(emp.i >= emp.cola.length){ toast('Listo: no quedan más para emparejar' + (emp.hechos ? ' (' + emp.hechos + ' hechos)' : ''), 'ok'); empCerrar(); return; }
+  const l = emp.cola[emp.i];
+  let ov = document.getElementById('emp-overlay');
+  if(!ov){
+    ov = document.createElement('div'); ov.className = 'modal-overlay'; ov.id = 'emp-overlay';
+    ov.onclick = e => { if(e.target === ov) empCerrar(); };
+    document.body.appendChild(ov);
+  }
+  const cods = l.por_peso ? 'PLU ' + l.plu : 'Código ' + escapeHtml(l.barcode);
+  ov.innerHTML = `<div class="modal-sheet">
+    <div class="modal-handle"></div>
+    <div style="display:flex; justify-content:space-between; align-items:center; font-size:12px; opacity:.65; margin-bottom:6px;"><span>${emp.i + 1} de ${emp.cola.length}${emp.hechos ? ' · ' + emp.hechos + ' hechos' : ''}</span><button onclick="empCerrar()" style="background:none; border:none; color:inherit; font-size:13px; cursor:pointer;">Cerrar ✕</button></div>
+    <div style="padding:10px 12px; border-radius:12px; background:rgba(197,160,40,0.12); border:1px solid var(--gold); margin-bottom:10px;">
+      <div style="font-size:11px; opacity:.7; text-transform:uppercase; letter-spacing:.04em;">En la PC</div>
+      <div style="font-size:15px; font-weight:700; color:var(--white);">${escapeHtml(l.nombre)}</div>
+      <div style="font-size:12.5px; opacity:.8;">${money2(l.precio)}${l.por_peso ? ' /kg' : ''} · ${cods}${l.marca ? ' · ' + escapeHtml(l.marca) : ''}${l.ultima_venta ? ' · vendido ' + spF(l.ultima_venta) : ''}</div>
+    </div>
+    <div style="font-size:12.5px; margin-bottom:6px; opacity:.85;">¿Cuál es en la App?</div>
+    <input id="emp-q" type="search" value="${escapeHtml(emp.q)}" placeholder="Buscar otro en la App…" oninput="emp.q=this.value; tecleo('emp', empPintarLista)"
+      style="width:100%; box-sizing:border-box; background:var(--glass); border:1px solid var(--glass-bd); border-radius:12px; color:var(--white); font-size:16px; padding:9px 12px; margin-bottom:8px;">
+    <div id="emp-lista"></div>
+    <div style="display:flex; gap:8px; margin-top:10px;">
+      <button class="btn-secondary" style="flex:1; padding:11px 8px; font-size:13px;" onclick="empSaltar()">Saltar</button>
+      <button class="btn-primary" style="flex:2; padding:11px 8px; font-size:13px;" onclick="empCrearUno()">No está: crear oculto</button>
+    </div>
+  </div>`;
+  empPintarLista();
+}
+function empPintarLista(){
+  const el = document.getElementById('emp-lista'); if(!el || !emp) return;
+  const l = emp.cola[emp.i];
+  const res = empCandidatos(l, emp.q.trim());
+  el.innerHTML = !res.length ? `<p style="opacity:.6; font-size:13px; padding:6px 2px;">${emp.q.trim() ? 'No encontré productos con esas palabras.' : 'No encontré ninguno parecido. Buscá arriba o tocá "No está: crear oculto".'}</p>`
+    : res.map(x => {
+        const p = x.p;
+        const pr = p.sellByWeight ? money2(p.pricePerKg) + ' /kg' : money2(p.price);
+        const cod = p.sellByWeight ? (p.plu ? 'PLU ' + p.plu : 'sin PLU') : (p.barcode ? 'código ' + escapeHtml(p.barcode) : 'sin código');
+        return `<button onclick="empUnir('${escapeHtml(p.id)}')" style="display:flex; align-items:center; gap:10px; width:100%; text-align:left; background:var(--glass); border:1px solid ${x.p._apiId === Number(l.posible_duplicado) ? 'var(--gold)' : 'var(--glass-bd)'}; border-radius:12px; color:var(--white); padding:10px 12px; margin-bottom:6px; cursor:pointer;">
+          <span style="flex:1; min-width:0;"><b style="font-size:13.5px;">${escapeHtml(p.name)}</b>${p.hidden ? ' <span class="badge-oculto">OCULTO</span>' : ''}<br>
+          <span style="font-size:12px; opacity:.7;">${pr} · ${cod}${x.unido ? ' · <span style="color:var(--warn);">ya unido con otro de la PC</span>' : ''}</span></span>
+          <span style="flex:none; font-size:12.5px; font-weight:700; color:var(--navy); background:var(--gold); border-radius:9px; padding:7px 10px;">Es este</span></button>`;
+      }).join('');
+}
+function empSiguiente(){ emp.i++; emp.q = ''; empPintar(); }
+function empSaltar(){ empSiguiente(); }
+async function empMarcar(l, apiId){
+  await adminFetch('/catalogo_local?id=eq.' + l.id, 'PATCH', {product_id: apiId, updated_at: new Date().toISOString()}, 'return=minimal');
+  l.product_id = apiId;
+}
+async function empUnir(productId){
+  const l = emp && emp.cola[emp.i]; const p = state.products.find(x => x.id === productId);
+  if(!l || !p) return;
+  let aviso = '';
+  if(l.por_peso){
+    const otro = state.products.find(x => x !== p && Number(x.plu) === Number(l.plu));
+    if(otro){ toast('El PLU ' + l.plu + ' ya lo tiene "' + otro.name + '" en la App: revisalo', 'err'); return; }
+    if(p.plu && Number(p.plu) !== Number(l.plu)) aviso = ' (tenía el PLU ' + p.plu + ')';
+    p.plu = Number(l.plu);
+    if(!p.sellByWeight) aviso += ' — ojo: en la PC va por kilo y en la App no';
+  }else{
+    const otro = state.products.find(x => x !== p && x.barcode && String(x.barcode) === String(l.barcode));
+    if(otro){ toast('El código ' + l.barcode + ' ya lo tiene "' + otro.name + '" en la App: revisalo', 'err'); return; }
+    if(p.barcode && String(p.barcode) !== String(l.barcode)) aviso = ' (tenía el código ' + p.barcode + ')';
+    p.barcode = String(l.barcode);
+    if(l.packs && l.packs.length && !p.displayBarcode){ p.displayBarcode = String(l.packs[0].codigo); if(!p.displayQty) p.displayQty = Number(l.packs[0].cantidad) || null; }
+  }
+  saveState();
+  try{
+    await apiSaveProduct(p);
+    await empMarcar(l, p._apiId);
+    emp.hechos++; _empIdx = null;
+    toast('Unido: "' + p.name + '"' + aviso, 'ok');
+    empSiguiente();
+  }catch(e){ toast('No se pudo guardar: ' + (e.message||e), 'err'); }
+}
+function empBody(l){
+  const pk = l.packs && l.packs.length ? l.packs[0] : null;
+  return {
+    name: l.nombre, description: '', stock: 0, section: 'market', cat: l.categoria || 'Sin categoría', sub: null,
+    sell_by_weight: !!l.por_peso,
+    price: l.por_peso ? 0 : (Number(l.precio) || 0),
+    price_per_kg: l.por_peso ? (Number(l.precio) || 0) : null,
+    barcode: l.por_peso ? null : (l.barcode || null),
+    plu: l.por_peso ? (Number(l.plu) || null) : null,
+    display_barcode: !l.por_peso && pk ? String(pk.codigo) : null,
+    display_qty: !l.por_peso && pk ? (Number(pk.cantidad) || null) : null,
+    hidden: true,
+  };
+}
+async function empCrearUno(){
+  const l = emp && emp.cola[emp.i]; if(!l) return;
+  try{
+    const r = await adminFetch('/products?select=id', 'POST', empBody(l));
+    await empMarcar(l, r[0].id);
+    emp.hechos++;
+    toast('Creado oculto: "' + l.nombre + '"', 'ok');
+    apiSyncProducts();
+    empSiguiente();
+  }catch(e){ toast('No se pudo crear: ' + (e.message||e), 'err'); }
+}
+async function empCrearTodos(dias){
+  const lista = empAptosParaCrear(dias);
+  if(!lista.length) return;
+  if(!confirm(`¿Crear en la App ${lista.length} productos de la PC, OCULTOS para los clientes?\n\nVan con el nombre, precio y código de la PC, en Market, categoría de StarPOS y stock 0. Después aparecen en Precios PC vs App y los podés mostrar cuando quieras desde Productos.`)) return;
+  let ok = 0, err = 0;
+  toast('Creando ' + lista.length + ' productos…', 'ok');
+  for(let i = 0; i < lista.length; i += 100){
+    const lote = lista.slice(i, i + 100);
+    try{
+      const ids = await adminFetch('/products?select=id', 'POST', lote.map(empBody));
+      // se marcan en el catálogo del local de a 8 a la vez
+      for(let j = 0; j < lote.length; j += 8){
+        await Promise.all(lote.slice(j, j + 8).map((l, k) => ids[j + k] ? empMarcar(l, ids[j + k].id).then(() => ok++).catch(() => err++) : null));
+      }
+    }catch(e){ err += lote.length; console.warn('Crear ocultos:', e); }
+    toast(`Creando… ${Math.min(i + 100, lista.length)} de ${lista.length}`, 'ok');
+  }
+  await apiSyncProducts();
+  pcPrecios = null;
+  render();
+  toast(err ? `Se crearon ${ok}; ${err} fallaron (probá de nuevo).` : `Listo: ${ok} productos creados ocultos. En la próxima sincronización de la PC (hasta 15 min) aparecen en Precios PC vs App.`, err ? 'err' : 'ok');
 }
 
 /* ---------- PRODUCT MODAL (create/edit) ---------- */
