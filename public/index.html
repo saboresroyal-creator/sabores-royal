@@ -462,6 +462,11 @@ img{display:block; max-width:100%;}
 /* ---------- MODAL ---------- */
 .modal-overlay{position:fixed; inset:0; background:rgba(5,8,20,0.7); z-index:300;
   display:flex; align-items:flex-end; justify-content:center; backdrop-filter:blur(4px);}
+/* Admin en el celular: sin desenfoques (el celu los recalcula con cada letra
+   y se escribe lento) y las filas fuera de pantalla no se dibujan. */
+html.is-admin *, html.is-admin *::before, html.is-admin *::after{backdrop-filter:none !important; -webkit-backdrop-filter:none !important;}
+html.is-admin .modal-overlay, html.is-admin .cmp-modal-bg{background:rgba(5,8,20,0.88);}
+html.is-admin .prod-row-v2{content-visibility:auto; contain-intrinsic-size:auto 130px;}
 .modal-sheet{width:100%; max-width:480px; max-height:90vh; overflow-y:auto;
   background:var(--navy2); border-radius:24px 24px 0 0; padding:20px; animation:sheetUp .25s ease;}
 @keyframes sheetUp{from{transform:translateY(40px);} to{transform:translateY(0);}}
@@ -17459,6 +17464,7 @@ function sendPriceListWA(){
 loadState();
 loadAdminSession();
 const IS_ADMIN_APP = !!localStorage.getItem('_openAdmin') || new URLSearchParams(location.search).get('mode')==='admin';
+if(IS_ADMIN_APP) document.documentElement.classList.add('is-admin');
 const IS_MAYORISTA_ENTRY = location.pathname==='/mayorista' || new URLSearchParams(location.search).get('mayorista')==='1';
 if(IS_ADMIN_APP){
   localStorage.removeItem('_openAdmin');
