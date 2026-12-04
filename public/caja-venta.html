@@ -1328,6 +1328,12 @@ function etqManualSetQty(id, delta){ const m = etqManual.find(x=>x.id===id); if(
 function etqManualToggleOferta(id){ const m = etqManual.find(x=>x.id===id); if(!m) return; m.oferta = !m.oferta; render(); }
 function closeModal(){ const root = document.getElementById('modal-root'); if(root) root.innerHTML = ''; }
 
+// Precio de la etiqueta: pesos grandes y los centavos chicos.
+function etqPrecio(n){
+  const t = Number(n||0).toLocaleString('es-AR',{minimumFractionDigits:2, maximumFractionDigits:2});
+  const i = t.lastIndexOf(',');
+  return '$' + esc(t.slice(0,i)) + '<small>' + esc(t.slice(i)) + '</small>';
+}
 function imprimirEtiquetas(){
   const ids = etqSelectedIds();
   if(!ids.length && !etqManual.length) return;
@@ -1353,35 +1359,43 @@ function imprimirEtiquetas(){
       .toolbar button{ font-family:system-ui,sans-serif; font-size:13px; font-weight:700; padding:9px 16px; border-radius:10px; border:none; cursor:pointer; background:#c5a028; color:#000; }
       .sheet-wrap{ padding:20px; display:flex; justify-content:center; }
       .sheet{ background:#fff; width:210mm; min-height:297mm; padding:8mm; display:flex; flex-wrap:wrap; gap:4mm; align-content:flex-start; }
-      .tag{ width:60mm; height:34mm; border:1px dashed #999; border-radius:2mm; padding:2mm 3mm; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; color:#000; break-inside:avoid; font-family:system-ui,sans-serif; position:relative; overflow:hidden; }
-      .tag-store{ font-size:7pt; font-weight:700; letter-spacing:1px; color:#555; text-transform:uppercase; }
-      .tag-name{ font-size:9.5pt; font-weight:700; line-height:1.15; margin:1mm 0; max-height:8mm; overflow:hidden; }
-      .tag-desc{ font-size:6.5pt; color:#555; line-height:1.1; max-height:6mm; overflow:hidden; margin-bottom:0.5mm; }
-      .tag-price{ font-size:15pt; font-weight:800; }
-      .tag-barcode{ width:100%; max-height:11mm; margin-top:1mm; }
-      .tag-code{ font-size:7pt; color:#555; margin-top:1mm; }
-      .tag-oferta{ border:1.5px solid #c0392b; background:#fff4f0; }
-      .tag-oferta .tag-store{ color:#a8231a; }
-      .tag-oferta .tag-price{ color:#c0392b; font-size:17pt; }
-      .tag-oferta-badge{ position:absolute; top:0; left:0; right:0; background:#c0392b; color:#fff; font-size:7pt; font-weight:800; letter-spacing:1px; text-align:center; padding:0.9mm 0; white-space:nowrap; }
+      .tag{ width:60mm; height:34mm; border:0.5mm solid #c5a028; border-radius:2mm; display:flex; flex-direction:column; align-items:stretch; text-align:center; color:#0f1c45; break-inside:avoid; font-family:system-ui,sans-serif; position:relative; overflow:hidden; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
+      .tag-store{ background:#0f1c45; color:#e0bb4a; font-size:6.5pt; font-weight:800; letter-spacing:1.6px; text-transform:uppercase; padding:0.8mm 0; flex:none; }
+      .tag-body{ flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:0.8mm 2.5mm 1mm; min-height:0; }
+      .tag-name{ font-size:9.5pt; font-weight:700; line-height:1.15; white-space:nowrap; overflow:hidden; max-width:100%; }
+      .tag-desc{ font-size:6.5pt; color:#555; line-height:1.1; max-height:5mm; overflow:hidden; margin-top:0.3mm; }
+      .tag-price{ font-size:22pt; font-weight:800; line-height:1; margin-top:0.5mm; }
+      .tag-price small{ font-size:12pt; }
+      .tag-barcode{ width:55%; max-height:5.5mm; margin-top:0.5mm; }
+      .tag-oferta{ border-color:#d01f1f; }
+      .tag-oferta-word{ color:#d01f1f; font-size:15pt; font-weight:900; letter-spacing:2.5px; line-height:1; }
+      
+      .tag-oferta .tag-barcode{ max-height:4.5mm; }
+      .tag-oferta .tag-price{ font-size:20pt; }
       @media print{ body{background:#fff;} .toolbar{display:none;} .sheet-wrap{background:#fff; padding:0;} .sheet{width:auto; min-height:0; padding:0;} @page{size:A4; margin:8mm;} }
     </style></head><body>
     <div class="toolbar"><button onclick="window.print()">Imprimir</button><span style="color:#fff; font-size:12px; opacity:.8;">${tags.length} etiqueta${tags.length!==1?'s':''}</span></div>
     <div class="sheet-wrap"><div class="sheet">
       ${tags.map(({p,oferta})=>`<div class="tag ${oferta?'tag-oferta':''}">
-        ${oferta ? `<div class="tag-oferta-badge">¡OFERTA!</div>` : ''}
         <div class="tag-store">${esc(fiscal.razonSocial||'Sabores Royal')}</div>
-        <div class="tag-name">${esc(p.name)}</div>
-        ${p.desc ? `<div class="tag-desc">${esc(p.desc)}</div>` : ''}
-        <div class="tag-price">${money(p.price)}</div>
-        ${p.barcode ? `<svg class="tag-barcode" data-code="${escAttr(p.barcode)}"></svg>` : ''}
+        <div class="tag-body">
+          ${oferta ? `<div class="tag-oferta-word">OFERTA</div>` : ''}
+          <div class="tag-name">${esc(p.name)}</div>
+          ${p.desc && !oferta ? `<div class="tag-desc">${esc(p.desc)}</div>` : ''}
+          <div class="tag-price">${etqPrecio(p.price)}</div>
+          ${p.barcode ? `<svg class="tag-barcode" data-code="${escAttr(p.barcode)}"></svg>` : ''}
+        </div>
       </div>`).join('')}
     </div></div>
     <script src="https://unpkg.com/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"><\/script>
     <script>
+      // El nombre va en un solo renglón: si no entra, se achica la letra hasta que entre.
+      document.querySelectorAll('.tag-name').forEach(function(el){
+        var t = 9.5; while(el.scrollWidth > el.clientWidth && t > 5.5){ t -= 0.25; el.style.fontSize = t + 'pt'; }
+      });
       document.querySelectorAll('svg.tag-barcode').forEach(function(el){
         var code = el.getAttribute('data-code');
-        try{ JsBarcode(el, code, {format:'CODE128', height:26, fontSize:9, margin:0, displayValue:true}); }
+        try{ JsBarcode(el, code, {format:'CODE128', height:18, fontSize:8, margin:0, displayValue:true, lineColor:'#0f1c45'}); }
         catch(e){}
       });
     <\/script>
