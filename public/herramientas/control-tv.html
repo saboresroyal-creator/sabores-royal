@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#111318">
+<title>Control TV</title>
+<style>
+  :root{
+    --bg:#0d0f14; --body:#1b1e26; --btn:#2a2e39; --btn-hi:#363b49; --txt:#e9ebf0;
+    --muted:#8b91a1; --accent:#d4a73a; --red:#d9443b; --ok:#3fb27f;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--txt);
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;user-select:none}
+  main{max-width:360px;margin:0 auto;padding:16px 14px 28px}
+  .remote{background:var(--body);border-radius:36px;padding:20px 18px 26px;
+    box-shadow:0 20px 50px rgba(0,0,0,.5), inset 0 1px 0 rgba(255,255,255,.05)}
+  .top{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px}
+  .status{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)}
+  .dot{width:9px;height:9px;border-radius:50%;background:#555}
+  .dot.on{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+  .dot.busy{background:var(--accent)}
+  button{font:inherit;color:var(--txt);background:var(--btn);border:0;border-radius:14px;
+    height:48px;cursor:pointer;transition:transform .06s, background .1s;
+    display:flex;align-items:center;justify-content:center;gap:6px;font-size:15px}
+  button:active,button.pressed{transform:scale(.94);background:var(--btn-hi)}
+  .icon{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  .power{width:52px;height:52px;border-radius:50%;background:var(--red)}
+  .gear{width:44px;height:44px;border-radius:50%;background:transparent}
+  .row{display:grid;gap:10px;margin-bottom:12px}
+  .r3{grid-template-columns:repeat(3,1fr)}
+  .r4{grid-template-columns:repeat(4,1fr)}
+  .pad{position:relative;width:220px;height:220px;margin:16px auto 18px;border-radius:50%;
+    background:var(--btn);box-shadow:inset 0 2px 8px rgba(0,0,0,.35)}
+  .pad button{position:absolute;background:transparent;border-radius:12px;width:64px;height:64px}
+  .pad button:active{background:rgba(255,255,255,.08)}
+  .pad .up{top:4px;left:78px}.pad .down{bottom:4px;left:78px}
+  .pad .left{left:4px;top:78px}.pad .right{right:4px;top:78px}
+  .pad .ok{top:60px;left:60px;width:100px;height:100px;border-radius:50%;
+    background:var(--body);font-weight:700;letter-spacing:1px;box-shadow:0 2px 8px rgba(0,0,0,.4)}
+  .rockers{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;align-items:center;margin:6px 0 14px}
+  .rocker{display:flex;flex-direction:column;background:var(--btn);border-radius:28px;overflow:hidden}
+  .rocker button{border-radius:0;height:56px;background:transparent}
+  .rocker span{text-align:center;font-size:11px;color:var(--muted);padding:2px 0}
+  .mid{display:flex;flex-direction:column;gap:10px}
+  .nums{display:none}
+  .nums.show{display:grid}
+  .muted-label{font-size:12px;color:var(--muted);text-align:center;margin:4px 0 8px}
+  .toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%) translateY(80px);
+    background:#000c;color:#fff;padding:10px 16px;border-radius:12px;font-size:14px;
+    transition:transform .25s;max-width:90vw;text-align:center;z-index:20}
+  .toast.show{transform:translateX(-50%) translateY(0)}
+  /* Ajustes */
+  dialog{border:0;border-radius:20px;background:var(--body);color:var(--txt);
+    width:min(92vw,380px);padding:20px}
+  dialog::backdrop{background:#000a}
+  dialog h2{margin:0 0 12px;font-size:18px}
+  label{display:block;font-size:13px;color:var(--muted);margin:12px 0 6px}
+  input,select{width:100%;font:inherit;color:var(--txt);background:var(--btn);border:1px solid #3a3f4c;
+    border-radius:10px;padding:10px 12px}
+  .hint{font-size:12px;color:var(--muted);line-height:1.45;margin-top:10px}
+  .actions{display:flex;gap:10px;margin-top:18px}
+  .actions button{flex:1}
+  .primary{background:var(--accent);color:#1b1404;font-weight:600}
+  .warn{background:#3a2a12;color:#f2c56b;border-radius:10px;padding:10px;font-size:12px;
+    line-height:1.4;margin-bottom:12px;display:none}
+  .warn.show{display:block}
+</style>
+</head>
+<body>
+<main>
+  <div id="httpsWarn" class="warn">
+    Esta página está abierta por <b>https</b>. El navegador no deja que una página segura le hable a la tele
+    por la red de tu casa. Abrí el archivo guardado en el teléfono/compu, o desde una dirección <b>http://</b>.
+  </div>
+
+  <div class="remote">
+    <div class="top">
+      <button class="gear" id="openSettings" aria-label="Ajustes">
+        <svg class="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+      </button>
+      <div class="status"><span class="dot" id="dot"></span><span id="statusTxt">Sin configurar</span></div>
+      <button class="power" data-k="power" aria-label="Encender / apagar">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.8 0"/></svg>
+      </button>
+    </div>
+
+    <div class="row r3">
+      <button data-k="input">Entrada</button>
+      <button data-k="home" aria-label="Inicio">
+        <svg class="icon" viewBox="0 0 24 24"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg>
+      </button>
+      <button data-k="menu">Menú</button>
+    </div>
+
+    <div class="pad">
+      <button class="up" data-k="up" aria-label="Arriba"><svg class="icon" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button>
+      <button class="left" data-k="left" aria-label="Izquierda"><svg class="icon" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button>
+      <button class="ok" data-k="ok">OK</button>
+      <button class="right" data-k="right" aria-label="Derecha"><svg class="icon" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
+      <button class="down" data-k="down" aria-label="Abajo"><svg class="icon" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
+    </div>
+
+    <div class="row r3">
+      <button data-k="back" aria-label="Volver"><svg class="icon" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></svg></button>
+      <button data-k="info">Info</button>
+      <button data-k="exit">Salir</button>
+    </div>
+
+    <div class="rockers">
+      <div class="rocker">
+        <button data-k="volup" data-repeat aria-label="Subir volumen"><svg class="icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+        <span>VOL</span>
+        <button data-k="voldown" data-repeat aria-label="Bajar volumen"><svg class="icon" viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+      </div>
+      <div class="mid">
+        <button data-k="mute" aria-label="Silencio">
+          <svg class="icon" viewBox="0 0 24 24"><path d="M11 5L6 9H2v6h4l5 4z"/><path d="M23 9l-6 6M17 9l6 6"/></svg>
+        </button>
+        <button id="toggleNums">123</button>
+      </div>
+      <div class="rocker">
+        <button data-k="chup" aria-label="Canal siguiente"><svg class="icon" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></svg></button>
+        <span>CH</span>
+        <button data-k="chdown" aria-label="Canal anterior"><svg class="icon" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
+      </div>
+    </div>
+
+    <div class="row r3 nums" id="nums">
+      <button data-k="1">1</button><button data-k="2">2</button><button data-k="3">3</button>
+      <button data-k="4">4</button><button data-k="5">5</button><button data-k="6">6</button>
+      <button data-k="7">7</button><button data-k="8">8</button><button data-k="9">9</button>
+      <button data-k="search" aria-label="Buscar"><svg class="icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg></button>
+      <button data-k="0">0</button>
+      <button id="typeBtn" aria-label="Escribir texto">Abc</button>
+    </div>
+
+    <div class="row r4">
+      <button data-k="rew" aria-label="Retroceder"><svg class="icon" viewBox="0 0 24 24"><path d="M11 19l-9-7 9-7zM22 19l-9-7 9-7z"/></svg></button>
+      <button data-k="play" aria-label="Reproducir / pausa"><svg class="icon" viewBox="0 0 24 24"><path d="M5 4l10 8-10 8z"/><path d="M18 5v14M22 5v14"/></svg></button>
+      <button data-k="stop" aria-label="Detener"><svg class="icon" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1"/></svg></button>
+      <button data-k="ff" aria-label="Adelantar"><svg class="icon" viewBox="0 0 24 24"><path d="M13 19l9-7-9-7zM2 19l9-7-9-7z"/></svg></button>
+    </div>
+    <div class="muted-label" id="brandLabel"></div>
+  </div>
+</main>
+
+<dialog id="settings">
+  <h2>Conectar la tele</h2>
+  <label for="brand">Tipo de tele</label>
+  <select id="brand">
+    <option value="demo">Demo (sin tele, para probar)</option>
+    <option value="roku">Roku / TCL / Hisense con Roku TV</option>
+    <option value="lg">LG Smart TV (webOS) — experimental</option>
+  </select>
+  <label for="ip">Dirección IP de la tele</label>
+  <input id="ip" inputmode="decimal" placeholder="ej. 192.168.0.25" autocomplete="off">
+  <div class="hint" id="brandHint"></div>
+  <div class="actions">
+    <button id="cancelSettings">Cancelar</button>
+    <button class="primary" id="saveSettings">Guardar y conectar</button>
+  </div>
+</dialog>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  const $ = s => document.querySelector(s);
+  const store = {
+    get(){ try { return JSON.parse(localStorage.getItem('controlTv') || '{}'); } catch { return {}; } },
+    set(v){ localStorage.setItem('controlTv', JSON.stringify(v)); }
+  };
+  let cfg = Object.assign({ brand:'demo', ip:'' }, store.get());
+
+  if (location.protocol === 'https:') $('#httpsWarn').classList.add('show');
+
+  // ---------- UI helpers ----------
+  let toastT;
+  function toast(msg){
+    const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+    clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2200);
+  }
+  function setStatus(state, txt){
+    $('#dot').className = 'dot' + (state ? ' ' + state : '');
+    $('#statusTxt').textContent = txt;
+  }
+  const buzz = () => navigator.vibrate && navigator.vibrate(12);
+
+  // ---------- Demo ----------
+  const Demo = {
+    connect(){ setStatus('on', 'Modo demo'); },
+    send(k){ toast('Botón: ' + k); },
+    text(s){ toast('Texto: ' + s); }
+  };
+
+  // ---------- Roku (External Control Protocol, puerto 8060) ----------
+  const ROKU = {
+    power:'Power', home:'Home', back:'Back', ok:'Select', up:'Up', down:'Down', left:'Left', right:'Right',
+    info:'Info', menu:'Info', exit:'Home', input:'InputHDMI1', search:'Search',
+    volup:'VolumeUp', voldown:'VolumeDown', mute:'VolumeMute', chup:'ChannelUp', chdown:'ChannelDown',
+    play:'Play', rew:'Rev', ff:'Fwd', stop:'Play'
+  };
+  let rokuInput = 0;
+  const Roku = {
+    base(){ return 'http://' + cfg.ip + ':8060'; },
+    post(path){
+      // no-cors: la tele recibe el pedido aunque el navegador no nos deje leer la respuesta
+      return fetch(this.base() + path, { method:'POST', mode:'no-cors' });
+    },
+    async connect(){
+      setStatus('busy', 'Conectando…');
+      // No podemos leer la respuesta (CORS), así que probamos que el host responda
+      try {
+        await fetch(this.base() + '/query/device-info', { mode:'no-cors' });
+        setStatus('on', 'Roku ' + cfg.ip);
+      } catch { setStatus('', 'No responde ' + cfg.ip); toast('La tele no responde. Revisá la IP y que estén en el mismo WiFi.'); }
+    },
+    send(k){
+      if (/^\d$/.test(k)) return this.post('/keypress/Lit_' + k).catch(fail);
+      if (k === 'input'){ // va rotando HDMI1..3 y Antena
+        const ins = ['InputHDMI1','InputHDMI2','InputHDMI3','InputTuner'];
+        const key = ins[rokuInput++ % ins.length];
+        toast(key.replace('Input',''));
+        return this.post('/keypress/' + key).catch(fail);
+      }
+      const key = ROKU[k]; if (!key) return toast('Este botón no existe en Roku');
+      return this.post('/keypress/' + key).catch(fail);
+    },
+    async text(s){
+      for (const ch of s){ await this.post('/keypress/Lit_' + encodeURIComponent(ch)).catch(fail); }
+    }
+  };
+
+  // ---------- LG webOS (WebSocket, puerto 3000) ----------
+  const LG_BUTTON = { up:'UP', down:'DOWN', left:'LEFT', right:'RIGHT', ok:'ENTER', back:'BACK', home:'HOME',
+    exit:'EXIT', menu:'MENU', info:'INFO', play:'PLAY', stop:'STOP', rew:'REWIND', ff:'FASTFORWARD',
+    search:'SEARCH' };
+  const LG_SSAP = { volup:'ssap://audio/volumeUp', voldown:'ssap://audio/volumeDown',
+    chup:'ssap://tv/channelUp', chdown:'ssap://tv/channelDown', power:'ssap://system/turnOff' };
+  const LG = {
+    ws:null, pointer:null, id:0, pending:{}, muted:false,
+    connect(){
+      this.close();
+      setStatus('busy', 'Conectando…');
+      let ws;
+      try { ws = new WebSocket('ws://' + cfg.ip + ':3000'); }
+      catch { setStatus('', 'Error'); return toast('No se pudo abrir la conexión'); }
+      this.ws = ws;
+      ws.onopen = () => this.register();
+      ws.onmessage = e => this.onMsg(JSON.parse(e.data));
+      ws.onerror = () => { setStatus('', 'No responde ' + cfg.ip); toast('La tele no responde. Revisá la IP y que esté prendida.'); };
+      ws.onclose = () => { if (this.ws === ws) setStatus('', 'Desconectado'); };
+    },
+    close(){ try{ this.ws && this.ws.close(); }catch{} try{ this.pointer && this.pointer.close(); }catch{} this.ws = this.pointer = null; },
+    register(){
+      const payload = {
+        forcePairing:false, pairingType:'PROMPT',
+        manifest:{ manifestVersion:1, appVersion:'1.0',
+          permissions:['LAUNCH','LAUNCH_WEBAPP','APP_TO_APP','CONTROL_AUDIO','CONTROL_INPUT_TV',
+            'CONTROL_POWER','CONTROL_TV_SCREEN','CONTROL_INPUT_TEXT','CONTROL_MOUSE_AND_KEYBOARD',
+            'CONTROL_INPUT_JOYSTICK','CONTROL_INPUT_MEDIA_PLAYBACK','READ_INPUT_DEVICE_LIST',
+            'READ_TV_CHANNEL_LIST','READ_CURRENT_CHANNEL','READ_RUNNING_APPS','READ_INSTALLED_APPS',
+            'WRITE_NOTIFICATION_TOAST','CONTROL_DISPLAY'] }
+      };
+      if (cfg.lgKey) payload['client-key'] = cfg.lgKey;
+      this.ws.send(JSON.stringify({ type:'register', id:'reg0', payload }));
+      if (!cfg.lgKey) { setStatus('busy', 'Aceptá en la tele'); toast('Aceptá el aviso que apareció en la tele'); }
+    },
+    onMsg(m){
+      if (m.type === 'registered'){
+        cfg.lgKey = m.payload['client-key']; store.set(cfg);
+        setStatus('on', 'LG ' + cfg.ip);
+        this.req('ssap://com.webos.service.networkinput/getPointerInputSocket').then(r => {
+          if (r && r.socketPath){ this.pointer = new WebSocket(r.socketPath); }
+        });
+        return;
+      }
+      if (m.type === 'error' && m.id === 'reg0'){ setStatus('', 'Rechazado'); toast('La tele rechazó la conexión'); return; }
+      const p = this.pending[m.id]; if (p){ delete this.pending[m.id]; p(m.payload); }
+    },
+    req(uri, payload){
+      return new Promise(res => {
+        if (!this.ws || this.ws.readyState !== 1) { toast('No conectado'); return res(null); }
+        const id = 'r' + (++this.id); this.pending[id] = res;
+        this.ws.send(JSON.stringify({ type:'request', id, uri, payload: payload || {} }));
+      });
+    },
+    button(name){
+      if (!this.pointer || this.pointer.readyState !== 1) return toast('Todavía conectando los botones…');
+      this.pointer.send('type:button\nname:' + name + '\n\n');
+    },
+    send(k){
+      if (/^\d$/.test(k)) return this.button(k);
+      if (k === 'mute'){ this.muted = !this.muted; return this.req('ssap://audio/setMute', { mute:this.muted }); }
+      if (k === 'input') return this.req('ssap://tv/getExternalInputList').then(r => {
+        const list = (r && r.devices) || []; if (!list.length) return this.button('MENU');
+        this._in = ((this._in ?? -1) + 1) % list.length;
+        toast(list[this._in].label || list[this._in].id);
+        this.req('ssap://tv/switchInput', { inputId:list[this._in].id });
+      });
+      if (k === 'play' && this._playing){ this._playing = false; return this.button('PAUSE'); }
+      if (k === 'play') this._playing = true;
+      if (LG_SSAP[k]) return this.req(LG_SSAP[k]);
+      if (LG_BUTTON[k]) return this.button(LG_BUTTON[k]);
+      toast('Botón no disponible');
+    },
+    text(s){ return this.req('ssap://com.webos.service.ime/insertText', { text:s, replace:0 }); }
+  };
+
+  const drivers = { demo:Demo, roku:Roku, lg:LG };
+  const drv = () => drivers[cfg.brand] || Demo;
+  function fail(){ setStatus('', 'Error de conexión'); toast('No llegó a la tele. ¿Mismo WiFi? ¿IP correcta?'); }
+
+  function connect(){
+    LG.close();
+    $('#brandLabel').textContent = { demo:'Modo demo', roku:'Roku TV', lg:'LG webOS' }[cfg.brand] || '';
+    if (cfg.brand !== 'demo' && !cfg.ip){ setStatus('', 'Falta la IP'); return; }
+    drv().connect();
+  }
+
+  // ---------- Botones (con repetición al mantener apretado) ----------
+  document.querySelectorAll('[data-k]').forEach(b => {
+    let t1, t2;
+    const stop = () => { clearTimeout(t1); clearInterval(t2); b.classList.remove('pressed'); };
+    b.addEventListener('pointerdown', e => {
+      e.preventDefault(); b.classList.add('pressed'); buzz();
+      drv().send(b.dataset.k);
+      if (b.hasAttribute('data-repeat') || ['up','down','left','right'].includes(b.dataset.k)){
+        t1 = setTimeout(() => { t2 = setInterval(() => drv().send(b.dataset.k), 140); }, 450);
+      }
+    });
+    ['pointerup','pointerleave','pointercancel'].forEach(ev => b.addEventListener(ev, stop));
+  });
+
+  $('#toggleNums').onclick = () => $('#nums').classList.toggle('show');
+  $('#typeBtn').onclick = () => {
+    const s = prompt('Texto para escribir en la tele:'); if (s) drv().text(s);
+  };
+
+  // Teclado de la compu
+  const KEYS = { ArrowUp:'up', ArrowDown:'down', ArrowLeft:'left', ArrowRight:'right', Enter:'ok',
+    Backspace:'back', Escape:'back', h:'home', m:'mute', '+':'volup', '-':'voldown', ' ':'play',
+    PageUp:'chup', PageDown:'chdown' };
+  document.addEventListener('keydown', e => {
+    if ($('#settings').open) return;
+    const k = KEYS[e.key] || (/^\d$/.test(e.key) ? e.key : null);
+    if (k){ e.preventDefault(); drv().send(k); }
+  });
+
+  // ---------- Ajustes ----------
+  const HINTS = {
+    demo:'Sin tele: los botones solo muestran qué apretaste.',
+    roku:'En la tele: Configuración → Red → Acerca de, ahí ves la IP. Activá también Configuración → Sistema → Configuración avanzada → Control por apps móviles → "Permitido". El teléfono tiene que estar en el mismo WiFi.',
+    lg:'En la tele: Configuración → Red → Conexión WiFi → Configuración avanzada, ahí ves la IP. Activá "LG Connect Apps" / "Encender con móvil". La primera vez la tele te pide aceptar la conexión. Algunos modelos nuevos pueden no aceptarla.'
+  };
+  const syncHint = () => {
+    $('#brandHint').textContent = HINTS[$('#brand').value];
+    $('#ip').disabled = $('#brand').value === 'demo';
+  };
+  $('#brand').onchange = syncHint;
+  $('#openSettings').onclick = () => {
+    $('#brand').value = cfg.brand; $('#ip').value = cfg.ip || ''; syncHint(); $('#settings').showModal();
+  };
+  $('#cancelSettings').onclick = () => $('#settings').close();
+  $('#saveSettings').onclick = () => {
+    const ip = $('#ip').value.trim();
+    const brand = $('#brand').value;
+    if (brand !== 'demo' && !/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) return toast('Poné una IP válida, ej. 192.168.0.25');
+    if (brand !== cfg.brand || ip !== cfg.ip) delete cfg.lgKey;
+    cfg.brand = brand; cfg.ip = ip; store.set(cfg);
+    $('#settings').close(); connect();
+  };
+
+  connect();
+  if (cfg.brand === 'demo' && !cfg.ip) setTimeout(() => $('#openSettings').click(), 300);
+})();
+</script>
+</body>
+</html>
