@@ -11353,8 +11353,13 @@ async function catLocalToggleCaja(id){
 function catLocalActivar(id){
   const l = (catLocal||[]).find(x=>x.id===id); if(!l) return;
   openProductModal(null);
+  catLocalLlenarModal(l, false);
+  toast('Elegí sección, categoría y foto, y guardá', 'ok');
+}
+// Completa el alta de producto con lo de StarPOS. Con soloVacios no pisa lo que ya escribiste.
+function catLocalLlenarModal(l, soloVacios){
   _catLocalActivando = l;
-  const set = (elId, v) => { const el = document.getElementById(elId); if(el && v != null) el.value = v; };
+  const set = (elId, v) => { const el = document.getElementById(elId); if(el && v != null && v !== '' && !(soloVacios && el.value.trim())) el.value = v; };
   set('pm-name', l.nombre);
   if(l.por_peso){
     const t = document.getElementById('pm-sellbyweight-toggle');
@@ -11366,7 +11371,48 @@ function catLocalActivar(id){
     set('pm-barcode', l.barcode||'');
     if(l.packs && l.packs.length){ set('pm-display-barcode', l.packs[0].codigo); set('pm-display-qty', l.packs[0].cantidad); }
   }
-  toast('Elegí sección, categoría y foto, y guardá', 'ok');
+  if(typeof applyWholesalePct === 'function'){ applyWholesalePct(''); applyWholesalePct('-kg'); }
+}
+// Busca en StarPOS (catálogo del local) por código de barras: el de la unidad, otros
+// códigos de la misma unidad o el de la caja cerrada. Ignora ceros adelante.
+function catLocalPorCodigo(code){
+  const n = c => String(c||'').replace(/\D/g,'').replace(/^0+/,'');
+  const k = n(code); if(!k || !catLocal) return null;
+  return catLocal.find(l => n(l.barcode) === k)
+      || catLocal.find(l => (l.codigos||[]).some(c => n(c) === k))
+      || catLocal.find(l => (l.packs||[]).some(p => n(p.codigo) === k)) || null;
+}
+function catLocalPorPlu(plu){
+  const k = Number(plu); if(!k || !catLocal) return null;
+  return catLocal.find(l => l.por_peso && Number(l.plu) === k) || null;
+}
+// Al abrir el alta de un producto se trae StarPOS si todavía no se cargó.
+function catLocalAsegurar(cb){
+  if(catLocal) return cb && cb();
+  if(!catLocalLoading) apiLoadCatalogoLocal().then(()=>cb && cb());
+}
+function pmHintStarpos(txt, ok){
+  const hint = document.getElementById('pm-barcode-hint'); if(!hint) return;
+  hint.innerHTML = txt; hint.style.display = 'block'; hint.style.color = ok ? '#4ade80' : 'var(--warn)';
+}
+function onProductModalPluInput(){
+  if(_pmEditingExisting) return;
+  const plu = (document.getElementById('pm-plu')?.value||'').trim();
+  if(!plu) return;
+  catLocalAsegurar(()=>{
+    const l = catLocalPorPlu(plu); if(!l) return;
+    if(l.product_id){ const p = state.products.find(x=>x._apiId===Number(l.product_id)); pmHintStarpos('Ese PLU ya está en la App: "'+escapeHtml(p ? p.name : l.nombre)+'"', false); return; }
+    catLocalLlenarModal(l, true);
+    pmHintStarpos('Traído de StarPOS: "'+escapeHtml(l.nombre)+'" a '+money2(l.precio)+' el kilo', true);
+  });
+}
+function pickProductModalStarpos(id){
+  const l = (catLocal||[]).find(x=>x.id===id); if(!l) return;
+  document.getElementById('pm-name').value = '';
+  catLocalLlenarModal(l, false);
+  renderProductModalCountMatches();
+  pmHintStarpos('Traído de StarPOS: "'+escapeHtml(l.nombre)+'"', true);
+  toast('Traído de StarPOS: '+l.nombre, 'ok');
 }
 async function catLocalMarcarActivado(l, product){
   if(!product._apiId){ toast('El producto no se guardó en la base: el catálogo del local no se actualizó', 'err'); return; }
@@ -11668,7 +11714,7 @@ function openProductModal(id){
           <div class="form-group" id="pm-promo-until-per-kg-wrap" style="flex:1; display:${p&&p.superOffer?'none':'block'};"><label>Válido hasta</label><input id="pm-promo-until-per-kg" type="date" value="${p&&p.sellByWeight&&p.promoUntil?p.promoUntil:''}"></div>
         </div>
         <div class="form-group"><label>Cantidad mínima a vender (gramos)</label><input id="pm-min-grams" type="number" value="${p&&p.minGrams?p.minGrams:50}" placeholder="50"></div>
-        <div class="form-group"><label>⚖️ PLU en la balanza</label><input id="pm-plu" type="number" inputmode="numeric" min="1" value="${p&&p.plu?p.plu:''}" placeholder="Ej: 123 — el mismo número que tiene cargado en la balanza"></div>
+        <div class="form-group"><label>⚖️ PLU en la balanza</label><input id="pm-plu" type="number" inputmode="numeric" min="1" oninput="tecleo('pmplu', onProductModalPluInput, 400)" value="${p&&p.plu?p.plu:''}" placeholder="Ej: 123 — el mismo número que tiene cargado en la balanza"></div>
       </div>
 
       <div class="form-group"><label id="pm-stock-label">${p&&p.sellByWeight?'Stock (en kilos)':'Stock'}</label><input id="pm-stock" type="number" step="any" inputmode="decimal" value="${p?p.stock:''}" placeholder="0">
@@ -11853,6 +11899,22 @@ function onProductModalBarcodeInput(){
   if(_pmEditingExisting) return;
   const code = (document.getElementById('pm-barcode')?.value||'').trim();
   const hint = document.getElementById('pm-barcode-hint');
+  if(code.length >= 4){
+    if(!catLocal){ catLocalAsegurar(onProductModalBarcodeInput); }
+    const l = catLocalPorCodigo(code);
+    if(l){
+      if(l.product_id){
+        const p = state.products.find(x=>x._apiId===Number(l.product_id));
+        pmHintStarpos('Ese código ya está en la App: "'+escapeHtml(p ? p.name : l.nombre)+'"'+(p && p.hidden ? ' (oculto)' : ''), false);
+        return;
+      }
+      catLocalLlenarModal(l, true);
+      const caja = (l.packs||[]).find(p => String(p.codigo).replace(/^0+/,'') === code.replace(/^0+/,''));
+      if(caja){ document.getElementById('pm-barcode').value = l.barcode || ''; }
+      pmHintStarpos('Traído de StarPOS: "'+escapeHtml(l.nombre)+'" a '+money2(l.precio)+(caja ? ' (escaneaste la caja x'+caja.cantidad+': quedó cargada aparte)' : ''), true);
+      return;
+    }
+  }
   const entry = code ? state.barcodeCatalog[code] : null;
   if(!entry){ if(hint) hint.style.display = 'none'; return; }
   const nameInput = document.getElementById('pm-name');
@@ -11875,11 +11937,20 @@ function renderProductModalCountMatches(){
   const el = document.getElementById('pm-count-matches');
   if(!el) return;
   const items = document.getElementById('pm-count-item').value ? [] : productModalCountItems(document.getElementById('pm-name').value);
-  el.innerHTML = items.length ? `<div style="font-size:11px; color:rgba(255,255,255,0.5); margin-bottom:4px;">Del conteo, todavía sin cargar como producto:</div>`+items.map(it=>`
+  // Sugerencias de StarPOS (lo que todavía no está en la App)
+  const q = normText(document.getElementById('pm-name').value).split(/\s+/).filter(w => w.length > 1);
+  if(!catLocal && q.length) catLocalAsegurar(renderProductModalCountMatches);
+  const sp = (_catLocalActivando || !q.length || !catLocal) ? [] : catLocal.filter(l => !l.product_id && q.every(w => normText(l.nombre).includes(w))).slice(0, 8);
+  const spHtml = sp.length ? `<div style="font-size:11px; color:rgba(255,255,255,0.5); margin:2px 0 4px;">De StarPOS (tocá uno y se completa nombre, precio y código):</div>`+sp.map(l=>`
+    <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:9px 10px; border-radius:10px; background:var(--glass); border:1px solid var(--gold); margin-bottom:6px; cursor:pointer;" onclick="pickProductModalStarpos(${l.id})">
+      <span style="font-size:13px; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(l.nombre)}</span>
+      <span style="font-size:11px; color:rgba(255,255,255,0.6); flex-shrink:0;">${money2(l.precio)}${l.por_peso?'/kg':''}</span>
+    </div>`).join('') : '';
+  el.innerHTML = spHtml + (items.length ? `<div style="font-size:11px; color:rgba(255,255,255,0.5); margin-bottom:4px;">Del conteo, todavía sin cargar como producto:</div>`+items.map(it=>`
     <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; padding:9px 10px; border-radius:10px; background:var(--glass); border:1px solid var(--glass-bd); margin-bottom:6px; cursor:pointer;" onclick="pickProductModalCountItem('${it.id}')">
       <span style="font-size:13px; flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtml(it.name)}</span>
       <span style="font-size:11px; color:rgba(255,255,255,0.5); flex-shrink:0;">${it.qty} u. · ${money(it.price)}</span>
-    </div>`).join('') : '';
+    </div>`).join('') : '');
 }
 function pickProductModalCountItem(itemId){
   const it = (state.stockCount.items||[]).find(x=>x.id===itemId);
