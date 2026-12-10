@@ -5669,19 +5669,45 @@ async function nvRemitoPDF(id, rid){
   const navy=[15,28,69], gold=[197,160,40], gris=[95,95,95], tinta=[25,25,25], crema=[246,242,227];
   const tel = WA_NUMBER.replace(/^549(\d{3})(\d{3})(\d{4})$/, '($1) $2-$3');
   const totalRem = nvRemitoCajas(r), totalPed = nvCantCajas(p);
-  // Detalle: una fila por modelo de caja y debajo su contenido (unidades por caja).
-  const body = [];
-  nvCajas(p).filter(c=>(+(r.cajas||{})[c.id]||0)>0).forEach(c=>{
-    const m = nvModelo(c.modelo), q = +r.cajas[c.id];
-    body.push([{content:nvCant(q), styles:{fontStyle:'bold', fontSize:11, fillColor:crema}},
-      {content:T(`Caja navideña ${m?m.nombre:''}`), styles:{fontStyle:'bold', fontSize:10.5, fillColor:crema}},
-      {content:'', styles:{fillColor:crema}}]);
-    const items = Object.entries((m&&m.items)||{}).map(([a,x])=>[nvArt(a).nombre, x]).sort((x,y)=>x[0].localeCompare(y[0]));
-    items.forEach(([nom,x],i)=>{ const pad = {top:i?0.7:1.8, bottom:i===items.length-1?2.2:0.7, left:2, right:2}, st = {cellPadding:pad, fontSize:8.8, textColor:[60,60,60]};
-      body.push([{content:'', styles:st}, {content:T(nom), styles:Object.assign({}, st, {cellPadding:Object.assign({}, pad, {left:8})})}, {content:nvCant(x), styles:st}]); });
+  // Detalle: una fila por modelo de caja y debajo su contenido. Todo tiene que
+  // entrar en una sola hoja: si no entra con el contenido renglón por renglón,
+  // va todo en un renglón chico por caja, y si tampoco entra, sin contenido.
+  const lineas = nvCajas(p).filter(c=>(+(r.cajas||{})[c.id]||0)>0).map(c=>{
+    const m = nvModelo(c.modelo);
+    return {q: +r.cajas[c.id], nombre: m ? m.nombre : '', items: Object.entries((m&&m.items)||{}).map(([a,x])=>[nvArt(a).nombre, x]).sort((x,y)=>x[0].localeCompare(y[0]))};
   });
   const ajustes = nvAjustes(p).filter(a=>+a.cant);
-  if(ajustes.length) body.push(['', {content:T('Cambios del pedido: ' + ajustes.map(a=>`${a.cant<0?'sin':'con'} ${nvArt(a.art).nombre}`).join(', ')), colSpan:2, styles:{fontStyle:'italic', textColor:gris}}]);
+  const armarBody = modo => {
+    const body = [], chico = modo==='sin';
+    lineas.forEach(l=>{
+      const fila = {fillColor:crema, cellPadding: chico?1.6:2.4};
+      body.push([{content:nvCant(l.q), styles:Object.assign({fontStyle:'bold', fontSize:chico?10:11}, fila)},
+        {content:T(`Caja navideña ${l.nombre}`), styles:Object.assign({fontStyle:'bold', fontSize:chico?9.5:10.5}, fila)},
+        {content:'', styles:fila}]);
+      if(modo==='lista') l.items.forEach(([nom,x],i)=>{ const pad = {top:i?0.7:1.8, bottom:i===l.items.length-1?2.2:0.7, left:2, right:2}, st = {cellPadding:pad, fontSize:8.8, textColor:[60,60,60]};
+        body.push([{content:'', styles:st}, {content:T(nom), styles:Object.assign({}, st, {cellPadding:Object.assign({}, pad, {left:8})})}, {content:nvCant(x), styles:st}]); });
+      if(modo==='linea' && l.items.length) body.push(['', {content:T('Contiene: ' + l.items.map(([nom,x])=>`${nvCant(x)} ${nom}`).join(' · ')), colSpan:2,
+        styles:{fontSize:7.8, textColor:[70,70,70], cellPadding:{top:1.2, bottom:2, left:8, right:2}}}]);
+    });
+    if(ajustes.length) body.push(['', {content:T('Cambios del pedido: ' + ajustes.map(a=>`${a.cant<0?'sin':'con'} ${nvArt(a.art).nombre}`).join(', ')), colSpan:2, styles:{fontStyle:'italic', textColor:gris, fontSize:8.5, cellPadding:1.6}}]);
+    return body;
+  };
+  const opcionesTabla = (body, sinCol) => ({startY: 95, margin:{left:12, right:12}, body,
+    head:[['Cantidad', 'Descripción', sinCol ? '' : 'Unid. por caja']],
+    foot:[[nvCant(totalRem), 'Total de cajas entregadas', '']],
+    theme:'plain', rowPageBreak:'avoid',
+    styles:{fontSize:9, cellPadding:2.4, textColor:tinta, valign:'middle'},
+    headStyles:{fillColor:navy, textColor:255, fontStyle:'bold', halign:'left'},
+    footStyles:{fillColor:navy, textColor:255, fontStyle:'bold', fontSize:10.5},
+    columnStyles:{0:{halign:'center', cellWidth:26}, 2:{halign:'center', cellWidth:30}},
+    didParseCell: x=>{ if(x.section!=='body' && x.column.index!==1) x.cell.styles.halign = 'center'; },
+    tableLineColor:[200,200,200], tableLineWidth:0.3});
+  // Espacio para el detalle: lo que queda arriba de la firma (que va fija abajo).
+  const FIRMA_Y = 248;
+  const extra = (totalRem < totalPed ? 6 : 0) + (r.notas ? Math.min(3, Math.ceil(T(r.notas).length/110))*4.2 + 3 : 0);
+  const medir = (body, sinCol)=>{ const t = new jsPDF({unit:'mm', format:'a4'}); t.autoTable(opcionesTabla(body, sinCol)); return t.internal.getNumberOfPages()>1 ? 999 : t.lastAutoTable.finalY; };
+  let modo = ['lista', 'linea', 'sin'].find(m=>medir(armarBody(m), m!=='lista') + 7 + extra <= FIRMA_Y) || 'sin';
+  const body = armarBody(modo);
   const L = 12, R = 198, W = R - L;
 
   const hoja = copia => {
@@ -5725,27 +5751,17 @@ async function nvRemitoPDF(id, rid){
     if(r.direccion) doc.text(doc.splitTextToSize(T(r.direccion), 145)[0], L+42, 86.5);
     else { doc.setDrawColor(120,120,120); doc.setLineDash([0.8,0.8]); doc.line(L+42, 87, R-4, 87); doc.setLineDash([]); }
     // Detalle
-    doc.autoTable({startY: 95, margin:{left:L, right:210-R}, body,
-      head:[['Cantidad', 'Descripción', 'Unid. por caja']],
-      foot:[[nvCant(totalRem), 'Total de cajas entregadas', '']],
-      theme:'plain',
-      styles:{fontSize:9, cellPadding:2.4, textColor:tinta, valign:'middle'},
-      headStyles:{fillColor:navy, textColor:255, fontStyle:'bold', halign:'left'},
-      footStyles:{fillColor:navy, textColor:255, fontStyle:'bold', fontSize:10.5},
-      columnStyles:{0:{halign:'center', cellWidth:26}, 2:{halign:'center', cellWidth:30}},
-      didParseCell: x=>{ if(x.section!=='body' && x.column.index!==1) x.cell.styles.halign = 'center'; },
-      tableLineColor:[200,200,200], tableLineWidth:0.3});
+    doc.autoTable(opcionesTabla(body, modo!=='lista'));
     let y = doc.lastAutoTable.finalY + 7;
     doc.setFontSize(9); doc.setTextColor(...tinta); doc.setFont('helvetica','normal');
     if(totalRem < totalPed){ doc.text(T(`Entrega parcial: ${nvCant(totalRem)} de ${nvCant(totalPed)} cajas del pedido${p.oc?' (OC '+p.oc+')':''}.`), L, y); y += 6; }
-    if(r.notas){ const lin = doc.splitTextToSize(T('Observaciones: ' + r.notas), W); doc.text(lin, L, y); y += lin.length*4.2 + 3; }
-    if(y > 238){ doc.addPage(); y = 20; }
-    y = Math.max(y, 232);
+    if(r.notas){ const lin = doc.splitTextToSize(T('Observaciones: ' + r.notas), W).slice(0, 3); doc.text(lin, L, y); y += lin.length*4.2 + 3; }
+    y = Math.max(y, FIRMA_Y);
     doc.text(T('Recibí la mercadería detallada en perfectas condiciones y de conformidad.'), L, y);
     const fw = (W - 3*8) / 4;
     doc.setDrawColor(60,60,60); doc.setLineWidth(0.3); doc.setTextColor(...gris); doc.setFontSize(8.5);
-    ['Firma', 'Aclaración', 'DNI', 'Fecha y hora'].forEach((t,i)=>{ const x = L + i*(fw+8); doc.line(x, y+22, x+fw, y+22); doc.text(T(t), x+fw/2, y+26.5, {align:'center'}); });
-    doc.line(L, y+42, L+fw*1.6, y+42); doc.text(T('Entregó (Sabores Royal)'), L+fw*0.8, y+46.5, {align:'center'});
+    ['Firma', 'Aclaración', 'DNI', 'Fecha y hora'].forEach((t,i)=>{ const x = L + i*(fw+8); doc.line(x, y+15, x+fw, y+15); doc.text(T(t), x+fw/2, y+19, {align:'center'}); });
+    doc.line(L, y+30, L+fw*1.6, y+30); doc.text(T('Entregó (Sabores Royal)'), L+fw*0.8, y+34, {align:'center'});
   };
 
   ['ORIGINAL', 'DUPLICADO', 'TRIPLICADO'].forEach((c,i)=>{ if(i) doc.addPage(); hoja(c); });
