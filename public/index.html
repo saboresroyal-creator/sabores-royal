@@ -5540,6 +5540,8 @@ function nvRemito(id){
 // Los datos fiscales del cliente (razón social, CUIT, IVA, domicilio, OC) se
 // guardan en el pedido y se reusan en cada remito. El PDF sale por triplicado.
 const NV_IVA = ['Responsable Inscripto', 'Monotributo', 'Exento', 'Consumidor Final'];
+// "Caja 2" -> "Caja 2"; "Premium" -> "Caja Premium" (para no repetir "Caja Caja").
+function nvNombreCaja(nombre, pre){ const n = String(nombre||'').trim(); return /^caja\b/i.test(n) ? (pre==='Caja navideña' ? n.replace(/^caja\b/i, 'Caja navideña') : n) : `${pre} ${n}`.trim(); }
 function nvRemitos(p){ return Object.entries(p.remitos||{}).map(([id,r])=>Object.assign({id},r)).sort((a,b)=>(+a.num||0)-(+b.num||0)); }
 function nvRemitoCajas(r){ return Object.values(r.cajas||{}).reduce((s,q)=>s+(+q||0),0); }
 function nvRemitidas(p, lineaId, excepto){ return nvRemitos(p).filter(r=>r.id!==excepto).reduce((s,r)=>s+(+((r.cajas||{})[lineaId])||0),0); }
@@ -5569,7 +5571,7 @@ function nvRemPintar(){
   const campo = (lab, k, ph, tipo='text')=>`<label class="nvr-l">${lab}<input type="${tipo}" value="${e(d[k])}" placeholder="${e(ph||'')}" oninput="nvRemSet('${k}', this.value)"></label>`;
   const lineas = nvCajas(p).filter(c=>(+c.cant||0)>0).map(c=>{
     const m = nvModelo(c.modelo), ya = nvRemitidas(p, c.id, d.rid), quedan = Math.max(0, (+c.cant||0) - ya);
-    return `<div class="nvr-caja"><div><b>Caja ${e(m?m.nombre:'(modelo borrado)')}</b><small>Pedidas ${nvCant(c.cant)} · ya en otros remitos ${nvCant(ya)} · quedan <b>${nvCant(quedan)}</b></small></div>
+    return `<div class="nvr-caja"><div><b>${e(m?nvNombreCaja(m.nombre,'Caja'):'(modelo borrado)')}</b><small>Pedidas ${nvCant(c.cant)} · ya en otros remitos ${nvCant(ya)} · quedan <b>${nvCant(quedan)}</b></small></div>
       <input type="number" min="0" inputmode="numeric" value="${d.cajas[c.id]||0}" oninput="nvRemCaja('${c.id}', this.value)"></div>`;
   }).join('');
   const total = Object.values(d.cajas).reduce((s,q)=>s+q,0);
@@ -5595,7 +5597,10 @@ function nvRemPintar(){
   <div class="nvr">
     <h3>${d.rid ? 'Editar remito N° ' + nvNumRemito(p.remitos[d.rid].num) : 'Nuevo remito de entrega'}</h3>
     <div class="nvr-s">Pedido N° ${nvNumeroPedido(p)} · ${e(p.cliente||'')} · remitidas ${nvCant(nvRemitidasTotal(p))} de ${nvCant(nvCantCajas(p))} cajas</div>
-    <div class="nvr-t">Esta entrega</div>
+    ${!d.rid && nvRemitos(p).length ? `<div class="nvr-t">Remitos ya hechos de este pedido</div>
+      ${nvRemitos(p).map(r=>`<div class="nvr-caja"><div><b>N° ${nvNumRemito(r.num)}</b> · ${nvFecha(r.fecha)} · ${nvCant(nvRemitoCajas(r))} cajas<small>${r.direccion?e(r.direccion):'(dirección a mano)'}</small></div><button class="nv-btn" onclick="nvRemitoPDF('${p.id}','${r.id}')">PDF</button></div>`).join('')}
+      ${nvRemitidasTotal(p) >= nvCantCajas(p) ? '<p style="font-size:12.5px;color:var(--ok,#2ecc71);margin-top:8px;">Todas las cajas de este pedido ya están en remitos. Para volver a bajar uno tocá su botón PDF.</p>' : ''}` : ''}
+    <div class="nvr-t">${!d.rid && nvRemitos(p).length ? 'Nuevo remito: esta entrega' : 'Esta entrega'}</div>
     <div class="nvr-g">
       ${campo('Fecha', 'fecha', '', 'date')}
       <div></div>
@@ -5682,7 +5687,7 @@ async function nvRemitoPDF(id, rid){
     lineas.forEach(l=>{
       const fila = {fillColor:crema, cellPadding: chico?1.6:2.4};
       body.push([{content:nvCant(l.q), styles:Object.assign({fontStyle:'bold', fontSize:chico?10:11}, fila)},
-        {content:T(`Caja navideña ${l.nombre}`), styles:Object.assign({fontStyle:'bold', fontSize:chico?9.5:10.5}, fila)},
+        {content:T(nvNombreCaja(l.nombre, 'Caja navideña')), styles:Object.assign({fontStyle:'bold', fontSize:chico?9.5:10.5}, fila)},
         {content:'', styles:fila}]);
       if(modo==='lista') l.items.forEach(([nom,x],i)=>{ const pad = {top:i?0.7:1.8, bottom:i===l.items.length-1?2.2:0.7, left:2, right:2}, st = {cellPadding:pad, fontSize:8.8, textColor:[60,60,60]};
         body.push([{content:'', styles:st}, {content:T(nom), styles:Object.assign({}, st, {cellPadding:Object.assign({}, pad, {left:8})})}, {content:nvCant(x), styles:st}]); });
