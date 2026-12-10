@@ -5381,6 +5381,7 @@ function nvHtmlTarjetas(lista){
       <div class="nv-pc-n"><div><span>Total</span>${nvMoney(t.total)}</div><div><span>Pagado</span>${nvMoney(t.pagado)}</div>
         <div><span>Saldo</span><b style="color:${saldo>0.009?'var(--danger)':'var(--ok)'};">${saldo>0.009?nvMoney(saldo):nvMoney(0)+' ✓'}</b></div></div>
       ${sinSena ? '<div class="nv-pc-sena">Sin seña</div>' : ''}
+      <div class="nv-row" style="margin-top:8px;">${ps.filter(p=>nvCantCajas(p)>0).map(p=>{ const rem = nvRemitidasTotal(p), tc = nvCantCajas(p); return `<button class="nv-btn gold" onclick="event.stopPropagation();nvAbrirRemito('${p.id}')">Remito${ps.length>1?' ('+nvCant(tc)+' cajas)':''}</button>${rem?`<span class="nv-hint" style="margin:0;">${nvCant(rem)} de ${nvCant(tc)} remitidas</span>`:''}`; }).join('')}</div>
       ${ps.length>1 ? `<div class="nv-row" style="margin-top:8px;">${ps.map(p=>{ const e = nvCajas(p).some(c=>{ const m = nvModelo(c.modelo); return m && m.especial; }); return `<button class="nv-btn" onclick="event.stopPropagation();${abrir(p.id)}">Ver pedido de ${nvCant(nvCantCajas(p))}${e?' especiales':' cajas'}</button>`; }).join('')}</div>` : ''}
     </div>`;
   };
@@ -5530,6 +5531,225 @@ function nvRemito(id){
   <div class="firmas"><div>Armó</div><div>Controló</div><div>Recibí conforme (firma y aclaración)</div></div>
   </body></html>`);
   win.document.close();
+}
+
+// ---- Remitos de entrega (con membrete, sin precios) ----
+// Un pedido puede tener varios remitos (entregas parciales, cada una a una
+// dirección distinta). Se guardan en p.remitos: {num, fecha, direccion, notas,
+// cajas:{lineaId: cant}}. El número es correlativo entre todos los pedidos.
+// Los datos fiscales del cliente (razón social, CUIT, IVA, domicilio, OC) se
+// guardan en el pedido y se reusan en cada remito. El PDF sale por triplicado.
+const NV_IVA = ['Responsable Inscripto', 'Monotributo', 'Exento', 'Consumidor Final'];
+function nvRemitos(p){ return Object.entries(p.remitos||{}).map(([id,r])=>Object.assign({id},r)).sort((a,b)=>(+a.num||0)-(+b.num||0)); }
+function nvRemitoCajas(r){ return Object.values(r.cajas||{}).reduce((s,q)=>s+(+q||0),0); }
+function nvRemitidas(p, lineaId, excepto){ return nvRemitos(p).filter(r=>r.id!==excepto).reduce((s,r)=>s+(+((r.cajas||{})[lineaId])||0),0); }
+function nvRemitidasTotal(p){ return nvRemitos(p).reduce((s,r)=>s+nvRemitoCajas(r),0); }
+function nvSiguienteRemito(){ return nvPedidos().reduce((m,p)=>Math.max(m, ...nvRemitos(p).map(r=>+r.num||0)), 0) + 1; }
+function nvNumRemito(n){ return String(+n||0).padStart(4, '0'); }
+
+let nvRemDraft = null;
+function nvAbrirRemito(id, rid){
+  const p = nvData.pedidos[id]; if(!p) return;
+  const cajas = nvCajas(p).filter(c=>(+c.cant||0)>0);
+  if(!cajas.length){ toast('Este pedido no tiene cajas cargadas.', 'err'); return; }
+  const r = rid && p.remitos ? p.remitos[rid] : null;
+  nvRemDraft = {pid:id, rid: r ? rid : null,
+    razonSocial: p.razonSocial || p.cliente || '', cuit: p.cuit||'', iva: p.iva||'', domFiscal: p.domFiscal||'', oc: p.oc||'',
+    fecha: r ? r.fecha : nvHoy(), direccion: r ? (r.direccion||'') : '', notas: r ? (r.notas||'') : '', cajas:{}};
+  cajas.forEach(c=>{ nvRemDraft.cajas[c.id] = r ? (+(r.cajas||{})[c.id]||0) : Math.max(0, (+c.cant||0) - nvRemitidas(p, c.id)); });
+  nvRemPintar();
+}
+function nvRemCerrar(){ nvRemDraft = null; const o = document.getElementById('nvRemModal'); if(o) o.remove(); }
+function nvRemSet(campo, valor){ if(nvRemDraft) nvRemDraft[campo] = valor; }
+function nvRemCaja(linea, valor){ if(!nvRemDraft) return; nvRemDraft.cajas[linea] = Math.max(0, Math.round(nvNum(valor))); const t = document.getElementById('nvRemTot'); if(t) t.textContent = nvCant(Object.values(nvRemDraft.cajas).reduce((s,q)=>s+q,0)); }
+function nvRemPintar(){
+  const d = nvRemDraft; if(!d) return;
+  const p = nvData.pedidos[d.pid]; if(!p) return;
+  const e = s=>escapeHtml(String(s==null?'':s));
+  const campo = (lab, k, ph, tipo='text')=>`<label class="nvr-l">${lab}<input type="${tipo}" value="${e(d[k])}" placeholder="${e(ph||'')}" oninput="nvRemSet('${k}', this.value)"></label>`;
+  const lineas = nvCajas(p).filter(c=>(+c.cant||0)>0).map(c=>{
+    const m = nvModelo(c.modelo), ya = nvRemitidas(p, c.id, d.rid), quedan = Math.max(0, (+c.cant||0) - ya);
+    return `<div class="nvr-caja"><div><b>Caja ${e(m?m.nombre:'(modelo borrado)')}</b><small>Pedidas ${nvCant(c.cant)} · ya en otros remitos ${nvCant(ya)} · quedan <b>${nvCant(quedan)}</b></small></div>
+      <input type="number" min="0" inputmode="numeric" value="${d.cajas[c.id]||0}" oninput="nvRemCaja('${c.id}', this.value)"></div>`;
+  }).join('');
+  const total = Object.values(d.cajas).reduce((s,q)=>s+q,0);
+  let o = document.getElementById('nvRemModal');
+  if(!o){ o = document.createElement('div'); o.id = 'nvRemModal'; document.body.appendChild(o); }
+  o.innerHTML = `<style>
+    #nvRemModal{position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.6);display:flex;align-items:flex-start;justify-content:center;overflow-y:auto;padding:16px;}
+    #nvRemModal .nvr{background:var(--navy,#0f1c45);color:var(--white,#fff);border:1px solid var(--gold2,#c5a028);border-radius:14px;width:100%;max-width:560px;padding:18px;}
+    #nvRemModal h3{color:var(--gold2,#c5a028);font-size:17px;margin-bottom:2px;}
+    #nvRemModal .nvr-s{font-size:12px;opacity:.7;margin-bottom:12px;}
+    #nvRemModal .nvr-t{font-size:11px;text-transform:uppercase;letter-spacing:.8px;color:var(--gold2,#c5a028);margin:14px 0 6px;}
+    #nvRemModal .nvr-g{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
+    #nvRemModal .nvr-g .full{grid-column:1/-1;}
+    #nvRemModal .nvr-l{display:flex;flex-direction:column;gap:3px;font-size:12px;opacity:.95;}
+    #nvRemModal input,#nvRemModal select,#nvRemModal textarea{width:100%;padding:9px 10px;border-radius:8px;border:1px solid rgba(255,255,255,.25);background:rgba(255,255,255,.08);color:inherit;font-size:15px;}
+    #nvRemModal select option{color:#111;}
+    #nvRemModal .nvr-caja{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.12);}
+    #nvRemModal .nvr-caja small{display:block;font-size:11.5px;opacity:.7;margin-top:2px;}
+    #nvRemModal .nvr-caja input{width:96px;text-align:center;font-weight:700;}
+    #nvRemModal .nvr-b{display:flex;gap:8px;justify-content:flex-end;margin-top:16px;flex-wrap:wrap;}
+    @media (max-width:520px){ #nvRemModal{padding:8px;} #nvRemModal .nvr-g{grid-template-columns:1fr;} }
+  </style>
+  <div class="nvr">
+    <h3>${d.rid ? 'Editar remito N° ' + nvNumRemito(p.remitos[d.rid].num) : 'Nuevo remito de entrega'}</h3>
+    <div class="nvr-s">Pedido N° ${nvNumeroPedido(p)} · ${e(p.cliente||'')} · remitidas ${nvCant(nvRemitidasTotal(p))} de ${nvCant(nvCantCajas(p))} cajas</div>
+    <div class="nvr-t">Esta entrega</div>
+    <div class="nvr-g">
+      ${campo('Fecha', 'fecha', '', 'date')}
+      <div></div>
+      <div class="full">${campo('Dirección de entrega', 'direccion', 'Vacía = queda la línea para escribirla a mano')}</div>
+      <label class="nvr-l full">Observaciones (opcional)<textarea rows="2" oninput="nvRemSet('notas', this.value)" placeholder="Ej: recibe Juan Pérez, horario 8 a 12 hs">${e(d.notas)}</textarea></label>
+    </div>
+    <div class="nvr-t">Cajas que van en este remito</div>
+    ${lineas}
+    <div style="text-align:right;margin-top:8px;font-size:14px;">Total de este remito: <b id="nvRemTot" style="color:var(--gold2,#c5a028);">${nvCant(total)}</b> cajas</div>
+    <div class="nvr-t">Datos del cliente (quedan guardados para sus próximos remitos)</div>
+    <div class="nvr-g">
+      <div class="full">${campo('Razón social', 'razonSocial', 'Nombre de la empresa')}</div>
+      ${campo('CUIT', 'cuit', '30-12345678-9')}
+      <label class="nvr-l">Condición de IVA<select onchange="nvRemSet('iva', this.value)"><option value="">—</option>${NV_IVA.map(x=>`<option ${d.iva===x?'selected':''}>${x}</option>`).join('')}</select></label>
+      <div class="full">${campo('Domicilio', 'domFiscal', 'Calle, número, ciudad')}</div>
+      ${campo('Orden de compra N°', 'oc', 'Opcional')}
+    </div>
+    <div class="nvr-b">
+      <button class="nv-btn" onclick="nvRemCerrar()">Cancelar</button>
+      <button class="nv-btn gold" onclick="nvRemGuardar()">Guardar y descargar PDF</button>
+    </div>
+  </div>`;
+}
+async function nvRemGuardar(){
+  const d = nvRemDraft; if(!d) return;
+  const p = nvData.pedidos[d.pid]; if(!p) return;
+  const cajas = {}; Object.entries(d.cajas).forEach(([k,q])=>{ if(q>0) cajas[k] = q; });
+  const total = Object.values(cajas).reduce((s,q)=>s+q,0);
+  if(!total){ toast('Poné cuántas cajas van en este remito.', 'err'); return; }
+  const pasadas = nvCajas(p).filter(c=>(cajas[c.id]||0) > (+c.cant||0) - nvRemitidas(p, c.id, d.rid));
+  if(pasadas.length && !confirm('Con este remito se entregan más cajas de las que tiene el pedido. ¿Guardarlo igual?')) return;
+  Object.assign(p, {razonSocial: d.razonSocial.trim(), cuit: d.cuit.trim(), iva: d.iva, domFiscal: d.domFiscal.trim(), oc: d.oc.trim()});
+  p.remitos = p.remitos || {};
+  const rid = d.rid || nvId('rm');
+  const prev = p.remitos[rid];
+  p.remitos[rid] = {num: prev ? prev.num : nvSiguienteRemito(), fecha: d.fecha || nvHoy(), direccion: d.direccion.trim(), notas: d.notas.trim(), cajas, creado: prev ? prev.creado : new Date().toISOString()};
+  nvRemCerrar();
+  nvCambio(['pedido', p.id]);
+  await nvRemitoPDF(p.id, rid);
+}
+function nvBorrarRemito(id, rid){
+  const p = nvData.pedidos[id]; if(!p || !p.remitos || !p.remitos[rid]) return;
+  if(!confirm(`¿Borrar el remito N° ${nvNumRemito(p.remitos[rid].num)}? Las cajas vuelven a quedar pendientes de remitir.`)) return;
+  delete p.remitos[rid];
+  nvCambio(['pedido', id]);
+}
+function nvHtmlRemitos(p){
+  const rs = nvRemitos(p), tot = nvCantCajas(p), rem = nvRemitidasTotal(p);
+  if(!tot) return '';
+  return `<div class="nv-tit" style="margin-top:16px;">Remitos de entrega</div>
+    <div class="nv-row" style="justify-content:space-between;margin-bottom:8px;">
+      <span class="nv-hint" style="margin:0;">Remitidas <b>${nvCant(rem)}</b> de ${nvCant(tot)} cajas${rem<tot?` · faltan <b style="color:var(--warn);">${nvCant(tot-rem)}</b>`:' ✓'}</span>
+      <button class="nv-btn gold" onclick="nvAbrirRemito('${p.id}')">+ Nuevo remito</button>
+    </div>
+    ${rs.length ? `<div class="nv-tw"><table><thead><tr><th>N°</th><th>Fecha</th><th class="r">Cajas</th><th>Dirección</th><th></th></tr></thead>
+      <tbody>${rs.map(r=>`<tr><td>${nvNumRemito(r.num)}</td><td style="white-space:nowrap;">${nvFecha(r.fecha)}</td><td class="r">${nvCant(nvRemitoCajas(r))}</td>
+        <td>${r.direccion ? escapeHtml(r.direccion) : '<span style="opacity:.5;">(a mano)</span>'}</td>
+        <td class="r" style="white-space:nowrap;"><button class="nv-btn" onclick="nvRemitoPDF('${p.id}','${r.id}')">PDF</button>
+          <button class="nv-btn" onclick="nvAbrirRemito('${p.id}','${r.id}')">Editar</button>
+          <button class="nv-btn red" onclick="nvBorrarRemito('${p.id}','${r.id}')">Borrar</button></td></tr>`).join('')}</tbody></table></div>` : ''}`;
+}
+
+async function nvRemitoPDF(id, rid){
+  const p = nvData.pedidos[id]; const r = p && p.remitos && p.remitos[rid]; if(!r) return;
+  try{ await cmpLoadPdfLibs(); }catch(e){ toast('No se pudo cargar el generador de PDF. Revisá la conexión.', 'err'); return; }
+  const logo = await pdfLogo();
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({unit:'mm', format:'a4'});
+  const T = s=>pdfTexto(s);
+  const f = state.fiscal || {};
+  const navy=[15,28,69], gold=[197,160,40], gris=[95,95,95], tinta=[25,25,25], crema=[246,242,227];
+  const tel = WA_NUMBER.replace(/^549(\d{3})(\d{3})(\d{4})$/, '($1) $2-$3');
+  const totalRem = nvRemitoCajas(r), totalPed = nvCantCajas(p);
+  // Detalle: una fila por modelo de caja y debajo su contenido (unidades por caja).
+  const body = [];
+  nvCajas(p).filter(c=>(+(r.cajas||{})[c.id]||0)>0).forEach(c=>{
+    const m = nvModelo(c.modelo), q = +r.cajas[c.id];
+    body.push([{content:nvCant(q), styles:{fontStyle:'bold', fontSize:11, fillColor:crema}},
+      {content:T(`Caja navideña ${m?m.nombre:''}`), styles:{fontStyle:'bold', fontSize:10.5, fillColor:crema}},
+      {content:'', styles:{fillColor:crema}}]);
+    const items = Object.entries((m&&m.items)||{}).map(([a,x])=>[nvArt(a).nombre, x]).sort((x,y)=>x[0].localeCompare(y[0]));
+    items.forEach(([nom,x],i)=>{ const pad = {top:i?0.7:1.8, bottom:i===items.length-1?2.2:0.7, left:2, right:2}, st = {cellPadding:pad, fontSize:8.8, textColor:[60,60,60]};
+      body.push([{content:'', styles:st}, {content:T(nom), styles:Object.assign({}, st, {cellPadding:Object.assign({}, pad, {left:8})})}, {content:nvCant(x), styles:st}]); });
+  });
+  const ajustes = nvAjustes(p).filter(a=>+a.cant);
+  if(ajustes.length) body.push(['', {content:T('Cambios del pedido: ' + ajustes.map(a=>`${a.cant<0?'sin':'con'} ${nvArt(a.art).nombre}`).join(', ')), colSpan:2, styles:{fontStyle:'italic', textColor:gris}}]);
+  const L = 12, R = 198, W = R - L;
+
+  const hoja = copia => {
+    doc.setTextColor(...gris); doc.setFont('courier','normal'); doc.setFontSize(8);
+    doc.text('DOCUMENTO NO VALIDO COMO FACTURA', 105, 9, {align:'center'});
+    // Membrete
+    doc.setDrawColor(...navy); doc.setLineWidth(0.5); doc.roundedRect(L, 11, W, 46, 3, 3);
+    doc.line(105, 11, 105, 54.5);
+    doc.setDrawColor(...gold); doc.setLineWidth(1.2); doc.line(L+4, 54.5, R-4, 54.5);
+    let xt = L + 4;
+    if(logo){ const h = 22, w = Math.min(34, h*logo.w/logo.h); doc.addImage(logo.data, 'PNG', L+4, 14, w, h); xt = L + 6 + w; }
+    doc.setTextColor(...navy); doc.setFont('helvetica','bold'); doc.setFontSize(14);
+    doc.text(T(f.razonSocial||'Sabores Royal'), xt, 22);
+    doc.setTextColor(...gris); doc.setFont('helvetica','normal'); doc.setFontSize(8.5);
+    doc.text(T(`${f.domicilio||'Maipú 734, Rosario'} (Santa Fe)`), L+4, 42);
+    doc.text(T(`Tel./WhatsApp: ${tel}`), L+4, 46.5);
+    doc.text(T(`IVA ${f.condicionIVA||''}`), L+4, 51);
+    doc.setDrawColor(...navy); doc.setLineWidth(0.5); doc.setFillColor(255,255,255); doc.rect(98.5, 11, 13, 12, 'FD');
+    doc.setTextColor(...navy); doc.setFont('helvetica','bold'); doc.setFontSize(18); doc.text('X', 105, 19.5, {align:'center'});
+    doc.setFontSize(16); doc.text('REMITO', 160, 21, {align:'center'});
+    doc.setFontSize(9.5); doc.setTextColor(...tinta);
+    const fila = (lab, val, y, neg)=>{ doc.setFont('helvetica','normal'); doc.text(lab, 115, y); doc.setFont('helvetica', neg?'bold':'normal'); doc.text(T(val), 150, y); };
+    fila('Nro de Remito:', nvNumRemito(r.num), 29, true);
+    fila('Fecha:', nvFecha(r.fecha), 34);
+    fila('CUIT:', f.cuit||'', 39);
+    fila('Pedido N°:', nvNumeroPedido(p), 44);
+    fila('Ejemplar:', copia, 49, true);
+    // Cliente
+    doc.setDrawColor(170,170,170); doc.setLineWidth(0.3); doc.roundedRect(L, 60, W, 31, 2, 2);
+    doc.setFontSize(9.5);
+    [['Señor/es:', p.razonSocial||p.cliente||'', 'CUIT:', p.cuit||''],
+     ['Domicilio:', p.domFiscal||'', 'IVA:', p.iva||''],
+     ['Orden de compra N°:', p.oc||'', 'Teléfono:', p.tel||'']].forEach(([l1,v1,l2,v2], i)=>{
+      const y = 66.5 + i*6;
+      doc.setTextColor(...gris); doc.setFont('helvetica','normal'); doc.text(T(l1), L+4, y); doc.text(T(l2), 140, y);
+      doc.setTextColor(...tinta); doc.setFont('helvetica', i!==1?'bold':'normal');
+      doc.text(doc.splitTextToSize(T(v1), 88)[0]||'', L+38, y); doc.text(T(v2), 156, y);
+    });
+    doc.setTextColor(...gris); doc.setFont('helvetica','normal'); doc.text(T('Domicilio de entrega:'), L+4, 86.5);
+    doc.setTextColor(...tinta); doc.setFont('helvetica','bold');
+    if(r.direccion) doc.text(doc.splitTextToSize(T(r.direccion), 145)[0], L+42, 86.5);
+    else { doc.setDrawColor(120,120,120); doc.setLineDash([0.8,0.8]); doc.line(L+42, 87, R-4, 87); doc.setLineDash([]); }
+    // Detalle
+    doc.autoTable({startY: 95, margin:{left:L, right:210-R}, body,
+      head:[['Cantidad', 'Descripción', 'Unid. por caja']],
+      foot:[[nvCant(totalRem), 'Total de cajas entregadas', '']],
+      theme:'plain',
+      styles:{fontSize:9, cellPadding:2.4, textColor:tinta, valign:'middle'},
+      headStyles:{fillColor:navy, textColor:255, fontStyle:'bold', halign:'left'},
+      footStyles:{fillColor:navy, textColor:255, fontStyle:'bold', fontSize:10.5},
+      columnStyles:{0:{halign:'center', cellWidth:26}, 2:{halign:'center', cellWidth:30}},
+      didParseCell: x=>{ if(x.section!=='body' && x.column.index!==1) x.cell.styles.halign = 'center'; },
+      tableLineColor:[200,200,200], tableLineWidth:0.3});
+    let y = doc.lastAutoTable.finalY + 7;
+    doc.setFontSize(9); doc.setTextColor(...tinta); doc.setFont('helvetica','normal');
+    if(totalRem < totalPed){ doc.text(T(`Entrega parcial: ${nvCant(totalRem)} de ${nvCant(totalPed)} cajas del pedido${p.oc?' (OC '+p.oc+')':''}.`), L, y); y += 6; }
+    if(r.notas){ const lin = doc.splitTextToSize(T('Observaciones: ' + r.notas), W); doc.text(lin, L, y); y += lin.length*4.2 + 3; }
+    if(y > 238){ doc.addPage(); y = 20; }
+    y = Math.max(y, 232);
+    doc.text(T('Recibí la mercadería detallada en perfectas condiciones y de conformidad.'), L, y);
+    const fw = (W - 3*8) / 4;
+    doc.setDrawColor(60,60,60); doc.setLineWidth(0.3); doc.setTextColor(...gris); doc.setFontSize(8.5);
+    ['Firma', 'Aclaración', 'DNI', 'Fecha y hora'].forEach((t,i)=>{ const x = L + i*(fw+8); doc.line(x, y+22, x+fw, y+22); doc.text(T(t), x+fw/2, y+26.5, {align:'center'}); });
+    doc.line(L, y+42, L+fw*1.6, y+42); doc.text(T('Entregó (Sabores Royal)'), L+fw*0.8, y+46.5, {align:'center'});
+  };
+
+  ['ORIGINAL', 'DUPLICADO', 'TRIPLICADO'].forEach((c,i)=>{ if(i) doc.addPage(); hoja(c); });
+  doc.save(`Remito_${nvNumRemito(r.num)}_${(p.razonSocial||p.cliente||'cliente').replace(/[^\w]+/g,'_')}.pdf`);
 }
 
 // ---- Presupuesto desde una foto ----
@@ -5851,14 +6071,15 @@ function nvHtml(){
         </div>
         ${lista.length ? nvHtmlTarjetas(lista) : ''}
         ${lista.length ? `<div class="nv-tw nv-desk"><table>
-          <thead><tr><th>Cliente</th><th>Entrega</th><th class="r">Cajas</th><th style="min-width:110px;">Armadas</th><th class="r">Total</th><th class="r">Seña</th><th class="r">Pagado</th><th class="r">Saldo</th><th>Estado</th></tr></thead>
+          <thead><tr><th>Cliente</th><th>Entrega</th><th class="r">Cajas</th><th style="min-width:110px;">Armadas</th><th class="r">Total</th><th class="r">Seña</th><th class="r">Pagado</th><th class="r">Saldo</th><th>Estado</th><th></th></tr></thead>
           <tbody>${lista.map(x=>{ const t = nvTotales(x), sn = nvSena(x), esp = nvCajas(x).some(c=>{ const m = nvModelo(c.modelo); return m && m.especial; }); return `<tr class="click" onclick="nvPedidoSel='${x.id}';nvCatRes=[];nvRender()">
             <td>${escapeHtml(x.cliente||'(sin nombre)')}${esp?' <span class="nv-tag-esp">ESP</span>':''}${x.tel?`<div style="font-size:11px;opacity:.55;">${escapeHtml(x.tel)}</div>`:''}</td>
             <td style="white-space:nowrap;">${x.entrega?nvFecha(x.entrega):'-'}</td>
             <td class="r">${nvCant(nvCantCajas(x))}</td><td>${nvHtmlAvanceMini(x)}</td><td class="r">${nvMoney(t.total)}</td>
             <td class="r">${sn?nvMoney(sn.monto):'<span style="color:var(--danger);">Sin seña</span>'}</td><td class="r">${nvMoney(t.pagado)}</td>
             <td class="r" style="color:${t.saldo>0.009?'var(--danger)':'var(--ok)'};">${nvMoney(t.saldo)}</td>
-            <td>${nvPill(x.estado)}</td></tr>`; }).join('')}</tbody></table></div>`
+            <td>${nvPill(x.estado)}</td>
+            <td class="r" style="white-space:nowrap;">${nvCantCajas(x)>0?`<button class="nv-btn gold" onclick="event.stopPropagation();nvAbrirRemito('${x.id}')">Remito</button>${nvRemitidasTotal(x)?`<div style="font-size:11px;opacity:.6;">${nvCant(nvRemitidasTotal(x))}/${nvCant(nvCantCajas(x))}</div>`:''}`:''}</td></tr>`; }).join('')}</tbody></table></div>`
           : `<p class="nv-hint" style="text-align:center;padding:24px;">${todos.length ? 'No hay pedidos con ese filtro.' : (Object.keys(nvData.modelos).length ? 'Todavía no hay pedidos. Tocá "+ Nuevo pedido".' : 'Empezá por Modelos de caja: armá cada caja con sus artículos. Después cargás los pedidos.')}</p>`}
       </div>`;
     }
@@ -6038,7 +6259,8 @@ function nvHtmlPedido(p){
         <b style="color:var(--gold2);font-size:15px;">Pedido N° ${nvNumeroPedido(p)}</b></div>
       <div class="nv-row">
         <button class="nv-btn" onclick="nvPDF('${p.id}')">PDF del presupuesto</button>
-        <button class="nv-btn gold" onclick="nvRemito('${p.id}')">Remito / hoja de armado</button>
+        <button class="nv-btn gold" onclick="nvAbrirRemito('${p.id}')">Remito de entrega</button>
+        <button class="nv-btn" onclick="nvRemito('${p.id}')">Hoja de armado</button>
         <button class="nv-btn ok" onclick="nvWhatsApp('${p.id}')">Enviar por WhatsApp</button>
         <button class="nv-btn red" onclick="nvBorrarPedido('${p.id}')">Borrar</button>
       </div>
@@ -6074,6 +6296,7 @@ function nvHtmlPedido(p){
       <button class="nv-btn violet" onclick="nvArmarEspecial('${p.id}')">+ Armar caja especial</button>
     </div>
     ${nvHtmlArmado(p)}
+    ${nvHtmlRemitos(p)}
 
     <div class="nv-tit" style="margin-top:20px;">Cambios de este pedido</div>
     <p class="nv-hint" style="margin-bottom:8px;">Artículos que este cliente agrega o saca del total de sus cajas. Para sacar, poné la cantidad en negativo (por ejemplo -2) y se descuenta su precio.</p>
