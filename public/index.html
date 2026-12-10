@@ -9816,6 +9816,7 @@ function renderAdminOrderCard(o, opts){
     <div class="order-card oc-mini"${inClient?' style="margin:0 0 4px;"':''} role="button" tabindex="0" onclick="ocAbrir('${o.id}', true)">
       <div style="min-width:0;">
         <div class="oc-id">${inClient ? 'Pedido del ' + ocFechaCorta(o.date) : `#${o.id} — ${escapeHtml(o.customer.name)}`}</div>
+        ${inClient ? '' : `<div class="oc-mini-s" style="opacity:0.65;">📅 ${fmtFechaHora(o.date)}</div>`}
         <div class="oc-mini-s"><b style="color:var(--ok);">✓ Pagado</b> · ${escapeHtml(orderPayLabel(o.paymentMethod))} · ${ocFechaCorta(o.paidAt)} · ${money(o.total)}</div>
       </div>
       <div style="text-align:right; flex:none;">
@@ -9829,6 +9830,7 @@ function renderAdminOrderCard(o, opts){
         <span class="oc-id">#${o.id} — ${escapeHtml(o.customer.name)}</span>
         <span class="status-pill status-${o.status.toLowerCase()}">${orderStatusLabel(o.status)}</span>
       </div>`}
+      ${ocFechaPedido(o)}
       <div class="oc-items" style="display:flex; flex-direction:column; gap:4px; margin-bottom:8px;">
         ${o.items.map((it,idx)=>`
         <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
@@ -9879,7 +9881,9 @@ function renderAdminOrderCard(o, opts){
 const ORDER_PAY = [['efectivo','Efectivo'],['transferencia','Transferencia'],['qr','QR / Mercado Pago'],['debito','Débito'],['credito','Crédito']];
 const _ocAbiertos = new Set(), _ocPagoSel = {};
 function orderPayLabel(m){ const x = ORDER_PAY.find(p=>p[0]===m); return x ? x[1] : (m || 'Sin forma de pago'); }
-function ocFechaCorta(iso){ const d = new Date(iso); return isNaN(d) ? '' : String(d.getDate()).padStart(2,'0') + '/' + String(d.getMonth()+1).padStart(2,'0'); }
+function ocFechaCorta(iso){ const d = new Date(iso); return isNaN(d) ? '' : String(d.getDate()).padStart(2,'0') + '/' + String(d.getMonth()+1).padStart(2,'0') + '/' + d.getFullYear(); }
+// Fecha y hora en que entró el pedido (DD/MM/AAAA HH:MM).
+function ocFechaPedido(o){ return o && o.date ? `<div class="oc-fecha" style="font-size:11px; opacity:0.65; margin:2px 0 8px;">📅 ${fmtFechaHora(o.date)}</div>` : ''; }
 function ocAbrir(id, abrir){ if(abrir) _ocAbiertos.add(id); else _ocAbiertos.delete(id); render(); }
 function renderOrderCobro(o){
   if(o.paidAt){
