@@ -9766,10 +9766,29 @@ function onChatFileSelected(inputEl, previewId){
 // El cliente manda vía RPC — el servidor fuerza sender='client', así que
 // nadie puede mandar un mensaje haciéndose pasar por 'admin' desde acá.
 async function clientChatSend(phone, clientName, message, attachmentUrl='', attachmentType=''){
-  return rpcFetch('send_chat_message', {
+  const res = await rpcFetch('send_chat_message', {
     p_phone: phone, p_client_name: clientName||'Cliente', p_message: message,
     p_attachment_url: attachmentUrl||null, p_attachment_type: attachmentType||null,
   });
+  notifyChatPush(clientName, message, attachmentUrl);
+  return res;
+}
+// Aviso al celular del dueño (mismo canal ntfy que los pedidos nuevos) cuando
+// un cliente escribe por el chat de la app. Fire-and-forget: nunca frena el envío.
+function notifyChatPush(clientName, message, attachmentUrl){
+  try{
+    const txt = String(message||'').trim() || (attachmentUrl ? '📎 Mandó un archivo' : '');
+    fetch('https://ntfy.sh/sabores-royal-pedidos-13f559350aa4', {
+      method:'POST',
+      headers:{
+        'Title': 'Mensaje nuevo en la app',
+        'Priority': 'high',
+        'Tags': 'speech_balloon',
+        'Click': location.origin + '/',
+      },
+      body: (clientName||'Cliente') + ': ' + txt.slice(0, 300),
+    }).catch(e=>console.warn('No se pudo mandar el aviso del chat:', e));
+  }catch(e){ console.warn('No se pudo mandar el aviso del chat:', e); }
 }
 // El admin manda con acceso directo a la tabla, autenticado con su sesión.
 async function adminChatSend(phone, clientName, message, attachmentUrl='', attachmentType=''){
