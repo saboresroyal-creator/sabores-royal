@@ -4678,6 +4678,7 @@ function renderAdmin(){
   const badgeText = n => n>99 ? '99+' : String(n);
   if((tab==="productos" || tab==="carteles") && !barcodeCatalogLoaded){ barcodeCatalogLoaded = true; apiSyncBarcodeCatalog(); }
   if(tab==="carteles" && !stockCountLoaded){ stockCountLoaded = true; apiSyncStockCount(); }
+  if(tab==="carteles" && !catLocal && !catLocalLoading && !catLocalError) apiLoadCatalogoLocal().then(()=>{ if(state.adminTab==='carteles') render(); });
   return `
   <div class="screen">
     <div class="admin-header">
@@ -16569,14 +16570,17 @@ function signExtraPool(){
   state.products.forEach(p=>String(p.barcode||'').split(/[,;\s]+/).forEach(b=>{ if(b) enApp.add(strip(b)); }));
   const nombresApp = new Set(state.products.map(p=>normText(p.name).trim()));
   const pool = new Map();
-  const add = (barcode, name, price, fecha)=>{
+  const add = (barcode, name, price, fecha, peso, origen)=>{
     name = String(name||'').trim();
     if(!name || (barcode && enApp.has(strip(barcode))) || (!barcode && nombresApp.has(normText(name).trim()))) return;
     const id = signExtraId(barcode, name);
     const prev = pool.get(id);
     if(prev && (prev._fecha||'') > (fecha||'')) return;   // queda el dato más nuevo
-    pool.set(id, {id, name, price:Number(price)||0, barcode:barcode||'', _extra:true, _fecha:fecha||''});
+    const pr = Number(price)||0;
+    pool.set(id, Object.assign({id, name, price:pr, barcode:barcode||'', _extra:true, _fecha:fecha||'', _origen:origen||''}, peso ? {sellByWeight:true, pricePerKg:pr} : {}));
   };
+  // Productos de StarPOS (Catálogo del local) que todavía no están en la app
+  (catLocal||[]).forEach(l=>{ if(!l.product_id) add(l.barcode||'', l.nombre, l.precio, (l.updated_at||'').slice(0,10), !!l.por_peso, 'starpos'); });
   Object.entries(state.barcodeCatalog||{}).forEach(([code, v])=>add(code, v.name, v.price, v.updatedAt));
   (state.stockCount?.items||[]).forEach(it=>{ if(!it.productId) add(it.barcode, it.name, it.price, it.updatedAt); });
   return [...pool.values()];
@@ -16592,7 +16596,9 @@ function findProductForSign(code){
   const strip = v => String(v||'').trim().replace(/^0+/, '');
   return state.products.find(p=>p.barcode && (p.barcode.trim()===c || strip(p.barcode)===strip(c)))
       || state.products.find(p=>p.barcode && p.barcode.split(/[,;\s]+/).some(b=>b && strip(b)===strip(c)))
-      || signExtraPool().find(p=>p.barcode && strip(p.barcode)===strip(c));
+      || signExtraPool().find(p=>p.barcode && strip(p.barcode)===strip(c))
+      || (()=>{ const l = typeof catLocalPorCodigo==='function' && catLocalPorCodigo(c); if(!l || l.product_id) return null;
+           const id = signExtraId(l.barcode||'', l.nombre); return signExtraPool().find(p=>p.id===id) || null; })();
 }
 function addProductToSigns(id){
   const q = state.signQueue || (state.signQueue = []);
@@ -16600,7 +16606,7 @@ function addProductToSigns(id){
   if(it) it.copies = (it.copies||1) + 1;
   else {
     const extra = state.products.some(p=>p.id===id) ? null : signExtraPool().find(p=>p.id===id);
-    q.push(extra ? {id, copies:1, extra:{name:extra.name, price:extra.price, barcode:extra.barcode}} : {id, copies:1});
+    q.push(extra ? {id, copies:1, extra:Object.assign({name:extra.name, price:extra.price, barcode:extra.barcode}, extra.sellByWeight ? {sellByWeight:true, pricePerKg:extra.price} : {})} : {id, copies:1});
   }
   saveState();
 }
@@ -16611,6 +16617,7 @@ function setSignExtraPrice(id, value){
   const n = parseFloat(String(value).replace(',','.'));
   if(!(n>=0)) return;
   it.extra.price = Math.round(n*100)/100;
+  if(it.extra.sellByWeight) it.extra.pricePerKg = it.extra.price;
   if(it.extra.barcode) upsertBarcodeCatalog(it.extra.barcode, it.extra.name, it.extra.price);
   saveState(); render();
 }
@@ -16680,7 +16687,7 @@ function renderSignSearchResults(){
     const info = signPriceInfo(p, state.signPriceMode);
     return `<div class="order-card" style="display:flex; align-items:center; gap:10px; padding:10px 12px; margin-top:6px; margin-bottom:0; cursor:pointer;" onclick="addProductToSigns('${p.id}'); state.signSearch=''; render();">
       <div style="flex:1; min-width:0;"><div style="font-size:13.5px; color:var(--white); font-weight:600;">${escapeHtml(p.name)}</div>
-      <div style="font-size:11.5px; color:rgba(255,255,255,0.5);">${signMoney(info.price)}${info.weight?' x kg':''}${p.barcode?' · '+escapeHtml(p.barcode):''}${p._extra?' · <span style="color:var(--warn);">no está en la app</span>':''}</div></div>
+      <div style="font-size:11.5px; color:rgba(255,255,255,0.5);">${signMoney(info.price)}${info.weight?' x kg':''}${p.barcode?' · '+escapeHtml(p.barcode):''}${p._extra?` · <span style="color:var(--warn);">${p._origen==='starpos'?'de StarPOS':'no está en la app'}</span>`:''}</div></div>
       <span style="color:var(--gold2); font-weight:700; font-size:20px;">+</span>
     </div>`;
   }).join('');
@@ -16736,7 +16743,7 @@ function renderAdminCarteles(){
   const os = 'background:var(--navy2); color:var(--white);';
   return `
     <div style="padding:14px 16px 4px;">
-      <p style="font-size:12.5px; color:rgba(255,255,255,0.6); margin-bottom:12px;">Escaneá los productos (o buscalos por nombre), elegí el tamaño y generá el PDF para imprimir en hojas A4. También aparecen los productos del conteo de stock y los códigos ya escaneados aunque no estén cargados en la app.</p>
+      <p style="font-size:12.5px; color:rgba(255,255,255,0.6); margin-bottom:12px;">Escaneá los productos (o buscalos por nombre), elegí el tamaño y generá el PDF para imprimir en hojas A4. También aparecen los productos de StarPOS (Catálogo del local), los del conteo de stock y los códigos ya escaneados aunque no estén cargados en la app.${catLocalLoading?' <i>Cargando StarPOS…</i>':''}</p>
       <button class="btn-primary" onclick="scanProductForSign()">${ic('camera')} Escanear productos</button>
     </div>
     <div class="form-group" style="margin-top:12px;"><input id="sign-search" type="search" placeholder="O buscá por nombre o código..." value="${escapeHtml(state.signSearch||'')}" oninput="setSignSearch(this.value)"></div>
@@ -16995,7 +17002,7 @@ function buildSignsPdf(products, sizeKey, mode, ofertas){
     // franja OFERTA: la palabra ocupa todo el ancho
     // la franja deja un borde blanco para que no se pegue con la del cartel vecino
     const inset = 2.5*s, bandH = 30*s;
-    doc.setFillColor(0,0,0); doc.roundedRect(x+inset, y+inset, w-2*inset, bandH-inset, 1.5*s, 1.5*s, 'F');
+    doc.setFillColor(215,25,32); doc.roundedRect(x+inset, y+inset, w-2*inset, bandH-inset, 1.5*s, 1.5*s, 'F');   // rojo para que resalte
     doc.setTextColor(255,255,255); doc.setFont('helvetica','bold');
     let of = 90*s; doc.setFontSize(of);
     while(of > 20 && (doc.getTextWidth('OFERTA') > w - 2*inset - 6*s || of*CAP > bandH - inset - 8*s)){ of -= 1; doc.setFontSize(of); }
@@ -17022,7 +17029,7 @@ function buildSignsPdf(products, sizeKey, mode, ofertas){
       if(pct > 0){
         doc.setFont('helvetica','bold'); doc.setFontSize(20*s);
         const t = '-'+pct+'%', tw = doc.getTextWidth(t) + 5*s;
-        doc.setFillColor(0,0,0); doc.roundedRect(rx - tw, cy, tw, rowH, 1.5*s, 1.5*s, 'F');
+        doc.setFillColor(215,25,32); doc.roundedRect(rx - tw, cy, tw, rowH, 1.5*s, 1.5*s, 'F');
         doc.setTextColor(255,255,255); doc.text(t, rx - tw/2, cy + rowH/2 + 20*s*CAP/2, {align:'center'});
         doc.setTextColor(0,0,0);
       }
@@ -17189,7 +17196,7 @@ function buildSignsPdf(products, sizeKey, mode, ofertas){
       const tx = x+pad, t0 = nameBottom + 1*s;
       doc.setFont('helvetica','bold'); doc.setFontSize(8*s);
       const tw = doc.getTextWidth('OFERTA')+3*s;
-      doc.setFillColor(0,0,0); doc.rect(tx, t0, tw, 4.2*s, 'F');
+      doc.setFillColor(215,25,32); doc.rect(tx, t0, tw, 4.2*s, 'F');
       doc.setTextColor(255,255,255); doc.text('OFERTA', tx+1.5*s, t0+3.1*s);
       doc.setTextColor(0,0,0); doc.setFont('helvetica','normal'); doc.setFontSize(7.5*s);
       const old = 'Antes '+signMoney(info.oldPrice);
