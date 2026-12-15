@@ -5910,9 +5910,9 @@ async function nvPedidoDesdeLectura(r){
 // ---- Carteles de las cajas para el local (A4, uno por modelo) ----
 // Se arman con el contenido y precio cargados en cada modelo. En la ventana se
 // eligen las cajas y se puede corregir cualquier texto antes de imprimir.
-function nvImprimirCarteles(){
-  const modelos = nvModelosFijos().filter(m=>Object.values(m.items||{}).some(c=>+c>0));
-  if(!modelos.length){ toast('No hay modelos con artículos cargados', 'err'); return; }
+function nvImprimirCarteles(soloId){
+  const modelos = nvModelosFijos().filter(m=>(!soloId || m.id===soloId) && Object.values(m.items||{}).some(c=>+c>0));
+  if(!modelos.length){ toast(soloId ? 'Esta caja no tiene artículos cargados' : 'No hay modelos con artículos cargados', 'err'); return; }
   const w = window.open('', '_blank');
   if(!w){ toast('El navegador bloqueó la ventana: permití ventanas emergentes', 'err'); return; }
   const esc = escapeHtml, num = n=>Math.round(+n||0).toLocaleString('es-AR');
@@ -5959,9 +5959,9 @@ ul.chico li{font-size:12pt;padding:1.5mm 0 1.5mm 8mm}ul.chico li::before{top:1.3
 @media print{body{background:#fff}.barra{display:none}.page{margin:0;box-shadow:none;page-break-after:always}}
 </style></head><body>
 <div class="barra"><b>Carteles de las cajas</b>
-${modelos.map((m,i)=>`<label><input type="checkbox" checked onchange="document.getElementById('pg${i}').classList.toggle('off',!this.checked)"> ${esc(m.nombre)}</label>`).join('')}
+${modelos.length<2 ? '' : modelos.map((m,i)=>`<label><input type="checkbox" checked onchange="document.getElementById('pg${i}').classList.toggle('off',!this.checked)"> ${esc(m.nombre)}</label>`).join('')}
 <button onclick="window.print()">🖨 Imprimir / PDF</button>
-<div class="ayuda">Destildá las cajas que no querés imprimir. Podés tocar cualquier texto de la hoja para corregirlo antes de imprimir (no cambia nada en la app). En la impresión elegí A4 y escala 100%.</div></div>
+<div class="ayuda">${modelos.length<2 ? '' : 'Destildá las cajas que no querés imprimir. '}Podés tocar cualquier texto de la hoja para corregirlo antes de imprimir (no cambia nada en la app). En la impresión elegí A4 y escala 100%.</div></div>
 ${paginas}
 <script>
 document.querySelectorAll('.page h1,.page .precio,.page li,.page footer').forEach(e=>e.contentEditable='true');
@@ -6291,13 +6291,14 @@ function nvHtml(){
     const m = nvModeloSel && nvData.modelos[nvModeloSel];
     const modelos = nvModelosFijos();
     html += `<div class="nv-card">
-      <div class="nv-row" style="justify-content:space-between;margin-bottom:10px;"><div class="nv-tit" style="margin:0;">Modelos de caja</div><span class="nv-row" style="gap:8px;"><button class="nv-btn" onclick="nvImprimirCarteles()">🖨 Imprimir carteles</button><button class="nv-btn gold" onclick="nvNuevoModelo()">+ Nuevo modelo</button></span></div>
+      <div class="nv-row" style="justify-content:space-between;margin-bottom:10px;"><div class="nv-tit" style="margin:0;">Modelos de caja</div><span class="nv-row" style="gap:8px;"><button class="nv-btn" onclick="nvImprimirCarteles()">🖨 Imprimir todos</button><button class="nv-btn gold" onclick="nvNuevoModelo()">+ Nuevo modelo</button></span></div>
       ${modelos.length ? `<div class="nv-tw"><table>
-        <thead><tr><th>Modelo</th><th class="r">Vendidas</th><th class="r">Artículos</th><th class="r">Costo</th><th class="r">Precio de venta</th><th class="r">Ganancia</th><th class="r">Precio de lista</th></tr></thead>
+        <thead><tr><th>Modelo</th><th class="r">Vendidas</th><th class="r">Artículos</th><th class="r">Costo</th><th class="r">Precio de venta</th><th class="r">Ganancia</th><th class="r">Precio de lista</th><th></th></tr></thead>
         <tbody>${(()=>{ const vend = nvVentasPorModelo(nvPedidos()); return modelos.map(x=>{ const c = nvModeloCosto(x), g = (+x.precio||0)-c, v = vend[x.id]; return `<tr class="click" style="${x.id===nvModeloSel?'background:rgba(255,255,255,0.05);':''}" onclick="nvModeloSel='${x.id}';nvCatRes=[];nvRender()">
           <td>${escapeHtml(x.nombre)}</td><td class="r" style="font-weight:700;color:var(--gold2);">${nvCant(v?v.cajas:0)}${v&&v.pres?`<div style="font-size:10.5px;font-weight:400;opacity:.6;">+${nvCant(v.pres)} presup.</div>`:''}</td><td class="r">${Object.keys(x.items||{}).length}</td><td class="r">${nvMoney(c)}</td><td class="r">${nvMoney(x.precio)}</td>
           <td class="r" style="color:${g>=0?'var(--ok)':'var(--danger)'};">${nvMoney(g)}${x.precio?` · ${nvPct(g/x.precio)}`:''}</td>
-          <td class="r" style="opacity:.6;">${nvMoney(nvModeloLista(x))}</td></tr>`; }).join(''); })()}</tbody></table></div>`
+          <td class="r" style="opacity:.6;">${nvMoney(nvModeloLista(x))}</td>
+          <td class="r"><button class="nv-btn" title="Imprimir el cartel de esta caja" onclick="event.stopPropagation();nvImprimirCarteles('${x.id}')">🖨 Cartel</button></td></tr>`; }).join(''); })()}</tbody></table></div>`
         : '<p class="nv-hint">Creá tu primer modelo, por ejemplo "Clásica" o "Premium", y agregale los artículos.</p>'}
     </div>`;
     if(m){
@@ -6306,6 +6307,7 @@ function nvHtml(){
         <div class="nv-row" style="align-items:flex-end;gap:12px;margin-bottom:10px;">
           <div style="flex:1;min-width:180px;"><label class="nv-lab">Nombre del modelo</label>${nvInput('nvMNombre', m.nombre, `nvModeloCampo('${m.id}','nombre',this.value)`, {tipo:'text', ancho:'100%'})}</div>
           <div><label class="nv-lab">Precio de venta por caja</label>${nvInput('nvMPrecio', m.precio, `nvModeloCampo('${m.id}','precio',this.value)`, {ancho:'150px'})}</div>
+          <button class="nv-btn" onclick="nvImprimirCarteles('${m.id}')">🖨 Imprimir cartel</button>
           <button class="nv-btn red" onclick="nvBorrarModelo('${m.id}')">Borrar modelo</button>
         </div>
         ${items.length ? `<div class="nv-tw"><table>
@@ -16624,6 +16626,29 @@ function addUnknownCodeToSigns(code){
   toast('Agregado: '+name, 'ok');
   return true;
 }
+// Producto cargado a mano (no está en la app ni en el catálogo de códigos):
+// nombre, precio y, si se quiere, código. Después se le puede poner oferta
+// o promo igual que a cualquier otro.
+function addManualSign(){
+  const name = (prompt('Nombre del producto para el cartel:', (state.signSearch||'').trim())||'').trim();
+  if(!name) return;
+  let txt = String(prompt('Precio de venta de '+name+' ($):')||'').trim().replace(/[$\s]/g,'');
+  // "1.500,50" o "1.500" → miles con punto; "1500.50" → decimal con punto
+  if(txt.includes(',') || /^\d{1,3}(\.\d{3})+$/.test(txt)) txt = txt.replace(/\./g,'').replace(',','.');
+  const price = parseFloat(txt);
+  if(!(price>=0)){ toast('Precio inválido', 'err'); return; }
+  const code = (prompt('Código de barras (opcional, dejalo vacío si no tiene):')||'').trim().replace(/\s/g,'');
+  const precio = Math.round(price*100)/100;
+  if(code) upsertBarcodeCatalog(code, name, precio);
+  const id = signExtraId(code, name);
+  const q = state.signQueue || (state.signQueue = []);
+  const it = q.find(x=>x.id===id);
+  if(it){ it.copies = (it.copies||1) + 1; if(it.extra){ it.extra.price = precio; it.extra.name = name; } }
+  else q.push({id, copies:1, extra:{name, price:precio, barcode:code}});
+  state.signSearch = '';
+  saveState(); render();
+  toast('Agregado: '+name, 'ok');
+}
 function scanProductForSign(){
   openBarcodeScannerModal(code=>{
     const p = findProductForSign(code);
@@ -16650,7 +16675,7 @@ function renderSignSearchResults(){
   if(q.length < 2) return '';
   const match = p=>normText(p.name).includes(q) || (p.barcode||'').includes(q);
   const res = state.products.filter(match).concat(signExtraPool().filter(match)).slice(0,12);
-  if(!res.length) return `<p style="padding:6px 16px; font-size:12.5px; color:rgba(255,255,255,0.5);">No encontré productos con "${escapeHtml(state.signSearch)}".</p>`;
+  if(!res.length) return `<p style="padding:6px 16px; font-size:12.5px; color:rgba(255,255,255,0.5);">No encontré productos con "${escapeHtml(state.signSearch)}". <button style="color:var(--gold2); font-weight:700; font-size:12.5px;" onclick="addManualSign()">Cargarlo a mano</button></p>`;
   return res.map(p=>{
     const info = signPriceInfo(p, state.signPriceMode);
     return `<div class="order-card" style="display:flex; align-items:center; gap:10px; padding:10px 12px; margin-top:6px; margin-bottom:0; cursor:pointer;" onclick="addProductToSigns('${p.id}'); state.signSearch=''; render();">
@@ -16716,6 +16741,7 @@ function renderAdminCarteles(){
     </div>
     <div class="form-group" style="margin-top:12px;"><input id="sign-search" type="search" placeholder="O buscá por nombre o código..." value="${escapeHtml(state.signSearch||'')}" oninput="setSignSearch(this.value)"></div>
     <div id="sign-search-results" style="padding:0 0 6px;">${renderSignSearchResults()}</div>
+    <div style="padding:0 16px 8px;"><button style="font-size:13px; color:var(--gold2); font-weight:700;" onclick="addManualSign()">+ Cargar un producto a mano (nombre y precio)</button></div>
     <div style="display:flex; gap:10px; padding:4px 16px 0;">
       <div class="form-group" style="flex:1; margin:0;"><label>Tamaño</label>
         <select onchange="state.signSize=this.value; saveState(); render();">${Object.entries(SIGN_SIZES).map(([k,v])=>`<option value="${k}" style="${os}" ${size===k?'selected':''}>${v.label}</option>`).join('')}</select>
@@ -16741,7 +16767,7 @@ function renderAdminCarteles(){
             <div style="font-size:13.5px; color:var(--white); font-weight:600;">${escapeHtml(p.name)}</div>
             <div style="font-size:12px; color:${info.oldPrice?'var(--ok)':'var(--gold2)'}; font-weight:700;">${signMoney(info.price)}${info.weight?' x kg':''}${info.oldPrice?` <span style="color:rgba(255,255,255,0.45); font-weight:500; text-decoration:line-through;">${signMoney(info.oldPrice)}</span> OFERTA`:''}</div>
             ${(p.barcode||'').trim() ? '' : `<div style="font-size:11.5px; color:var(--warn); margin-top:2px;">Sin código de barras cargado: el cartel sale sin barras</div>`}
-            ${p._extra ? `<div style="display:flex; align-items:center; gap:6px; margin-top:4px; font-size:11.5px; color:rgba(255,255,255,0.55);">No está en la app · precio $ <input type="number" inputmode="decimal" min="0" step="0.01" value="${p.price}" style="width:96px; padding:4px 6px; border-radius:6px; background:var(--glass); border:1px solid var(--glass-bd); color:var(--cream);" onchange="setSignExtraPrice('${p.id}',this.value)"></div>` : ''}
+            ${p._extra ? `<div style="display:flex; align-items:center; gap:6px; margin-top:4px; font-size:11.5px; color:rgba(255,255,255,0.55);">${x.extra && !x.extra.barcode ? 'Cargado a mano' : 'No está en la app'} · precio $ <input type="number" inputmode="decimal" min="0" step="0.01" value="${p.price}" style="width:96px; padding:4px 6px; border-radius:6px; background:var(--glass); border:1px solid var(--glass-bd); color:var(--cream);" onchange="setSignExtraPrice('${p.id}',this.value)"></div>` : ''}
           </div>
           <button onclick="setSignCopies('${p.id}',-1)" style="width:30px; height:30px; border-radius:50%; border:1px solid var(--glass-bd); background:var(--glass); color:var(--cream); font-size:16px;">−</button>
           <span style="min-width:22px; text-align:center; font-weight:700;">${x.copies||1}</span>
