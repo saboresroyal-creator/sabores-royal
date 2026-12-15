@@ -1672,6 +1672,7 @@ function unificarProveedores(){
   }));
   const reKey = obj=>{ if(!obj) return; Object.keys(obj).forEach(k=>{ const c = provKey(k); if(c!==k){ if(!obj[c]) obj[c] = obj[k]; delete obj[k]; } }); };
   reKey(state.proveedoresTel);
+  reKey(state.proveedoresContactos);
   if(state.flujo && state.flujo.atrasos) reKey(state.flujo.atrasos.prov);
 }
 function save() { unificarProveedores(); snapshotFinalesHoy(); state.updatedAt = Date.now(); localStorage.setItem('cajasApp_v2', JSON.stringify(state)); updateBadge(); scheduleRemoteSync(); }
@@ -4486,13 +4487,71 @@ function textoInformePago(grupo) {
   ].join('\n');
 }
 
+// Varios teléfonos por proveedor (un vendedor distinto según la factura).
+// state.proveedoresContactos[KEY] = [{nombre, tel}]; proveedoresTel guarda el último usado.
+function contactosProv(prov) {
+  const k = provKey(prov);
+  if(!state.proveedoresContactos) state.proveedoresContactos = {};
+  let lista = state.proveedoresContactos[k];
+  if(!lista) {
+    const viejo = (state.proveedoresTel||{})[k];
+    lista = viejo ? [{nombre:'', tel:viejo}] : [];
+    state.proveedoresContactos[k] = lista;
+  }
+  return lista;
+}
+const telIgual = (a,b) => telWhatsApp(a) === telWhatsApp(b);
+function infPagoPintarContactos() {
+  const f = state.facturas.find(x=>x.id===informarPagoId);
+  const box = document.getElementById('infPagoContactos');
+  if(!f || !box) return;
+  const lista = contactosProv(f.proveedor);
+  const telSel = document.getElementById('infPagoTel').value;
+  box.innerHTML = lista.length ? lista.map((c,i)=>{
+    const sel = telSel && telIgual(c.tel, telSel);
+    return `<span style="display:inline-flex;align-items:center;gap:2px;margin:0 6px 6px 0;">
+      <button type="button" class="btn ${sel?'btn-green':'btn-ghost'}" style="padding:6px 10px;font-size:12px;" onclick="infPagoElegir(${i})">${sel?'✓ ':''}${escHtml(c.nombre||'Sin nombre')} · ${escHtml(c.tel)}</button>
+      <button type="button" class="btn btn-ghost" style="padding:6px 8px;font-size:12px;" title="Borrar este teléfono" onclick="infPagoBorrarContacto(${i})">✕</button>
+    </span>`;
+  }).join('') : '<div class="hint" style="margin:0 0 6px;">Todavía no hay teléfonos guardados para este proveedor.</div>';
+}
+function infPagoElegir(i) {
+  const f = state.facturas.find(x=>x.id===informarPagoId);
+  const c = f && contactosProv(f.proveedor)[i];
+  if(!c) return;
+  document.getElementById('infPagoTel').value = c.tel;
+  document.getElementById('infPagoNombre').value = c.nombre || '';
+  infPagoPintarContactos();
+}
+function infPagoBorrarContacto(i) {
+  const f = state.facturas.find(x=>x.id===informarPagoId);
+  if(!f) return;
+  const lista = contactosProv(f.proveedor);
+  const c = lista[i];
+  if(!c || !confirm(`¿Borrar el teléfono de ${c.nombre||'este contacto'} (${c.tel})?`)) return;
+  lista.splice(i,1);
+  const k = provKey(f.proveedor);
+  if(state.proveedoresTel && state.proveedoresTel[k] && telIgual(state.proveedoresTel[k], c.tel)) {
+    if(lista[0]) state.proveedoresTel[k] = lista[0].tel; else delete state.proveedoresTel[k];
+  }
+  if(telIgual(document.getElementById('infPagoTel').value, c.tel)) {
+    document.getElementById('infPagoTel').value = ''; document.getElementById('infPagoNombre').value = '';
+  }
+  save(); infPagoPintarContactos();
+}
 function informarPago(id) {
   const f = state.facturas.find(x=>x.id===id);
   if(!f || f.estado!=='pagada') return;
   informarPagoId = id;
   document.getElementById('infPagoProveedor').textContent = f.proveedor;
   document.getElementById('infPagoTexto').value = textoInformePago(grupoDePago(f));
-  document.getElementById('infPagoTel').value = (state.proveedoresTel||{})[provKey(f.proveedor)] || '';
+  // Si este pago ya se informó, sugiere el mismo vendedor; si no, el último usado.
+  const lista = contactosProv(f.proveedor);
+  const tel = grupoDePago(f).map(x=>x.pagoInformadoTel).find(Boolean) || (state.proveedoresTel||{})[provKey(f.proveedor)] || (lista[0]||{}).tel || '';
+  const c = lista.find(x=>tel && telIgual(x.tel, tel));
+  document.getElementById('infPagoTel').value = c ? c.tel : tel;
+  document.getElementById('infPagoNombre').value = c ? (c.nombre||'') : '';
+  infPagoPintarContactos();
   document.getElementById('modalInformarPago').style.display = 'flex';
 }
 function cerrarInformarPago() {
@@ -4504,14 +4563,22 @@ function marcarInformado() {
   const f = state.facturas.find(x=>x.id===informarPagoId);
   if(!f) return;
   const tel = document.getElementById('infPagoTel').value.trim();
+  const nombre = document.getElementById('infPagoNombre').value.trim();
   if(!state.proveedoresTel) state.proveedoresTel = {};
-  if(tel) state.proveedoresTel[provKey(f.proveedor)] = tel;
-  grupoDePago(f).forEach(x=>{ x.pagoInformado = todayStr(); });
+  if(tel) {
+    state.proveedoresTel[provKey(f.proveedor)] = tel;
+    const lista = contactosProv(f.proveedor);
+    const c = lista.find(x=>telIgual(x.tel, tel));
+    if(c) { if(nombre) c.nombre = nombre; }
+    else lista.push({nombre, tel});
+  }
+  grupoDePago(f).forEach(x=>{ x.pagoInformado = todayStr(); if(tel) x.pagoInformadoTel = tel; });
   save(); renderDeuda();
 }
 function informarPagoWhatsApp() {
   const texto = document.getElementById('infPagoTexto').value;
   const tel = telWhatsApp(document.getElementById('infPagoTel').value);
+  if(!tel) { alert('Elegí o cargá el WhatsApp del vendedor.'); return; }
   window.open('https://wa.me/' + tel + '?text=' + encodeURIComponent(texto), '_blank');
   marcarInformado();
 }
@@ -7275,8 +7342,13 @@ init();
     <p class="hint">Podés corregir el texto antes de mandarlo.</p>
     <textarea id="infPagoTexto" style="width:100%;min-height:240px;background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:10px 12px;font-size:12px;font-family:var(--mono);resize:vertical;"></textarea>
     <div style="margin-top:12px;">
-      <label>WhatsApp del proveedor (se recuerda para la próxima)</label>
-      <input type="tel" id="infPagoTel" placeholder="Ej: 341 5123456">
+      <label>¿A qué vendedor se lo mandás? (se recuerdan para la próxima)</label>
+      <div id="infPagoContactos" style="display:flex;flex-wrap:wrap;margin:6px 0 4px;"></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <input type="text" id="infPagoNombre" placeholder="Nombre del vendedor (ej: Juan)" style="flex:1 1 160px;min-width:0;" oninput="infPagoPintarContactos()">
+        <input type="tel" id="infPagoTel" placeholder="WhatsApp. Ej: 341 5123456" style="flex:1 1 160px;min-width:0;" oninput="infPagoPintarContactos()">
+      </div>
+      <div class="hint" style="margin-top:4px;">Para agregar otro vendedor, escribí su nombre y teléfono acá: queda guardado al mandar.</div>
     </div>
     <div class="modal-actions" style="flex-wrap:wrap;">
       <button class="btn btn-green" onclick="informarPagoWhatsApp()">💬 WhatsApp</button>

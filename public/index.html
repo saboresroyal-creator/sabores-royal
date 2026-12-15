@@ -5778,6 +5778,55 @@ async function nvRemitoPDF(id, rid){
 // que devuelve se arma un modelo de caja propio de ese cliente y el pedido en
 // estado Presupuesto, para revisarlo antes de mandarlo.
 let nvFotoEstado = '';
+// ---- Cajas que faltan armar, por empresa ----
+function nvFaltanPorEmpresa(){
+  return nvPedidos().filter(p=>NV_FIRMES.includes(p.estado) && p.estado!=='entregado').map(p=>{
+    const lineas = nvCajas(p).map(c=>{ const m = nvModelo(c.modelo), cant = +c.cant||0, arm = nvArmadoLinea(p, c.id);
+      return {nombre: m ? m.nombre : '(modelo borrado)', esp: !!(m && m.especial), cant, arm, falta: Math.max(0, cant-arm)}; })
+      .filter(l=>l.falta>0);
+    return {p, nombre: (p.razonSocial||'').trim() || (p.cliente||'').trim() || '(sin nombre)', lineas, falta: lineas.reduce((s,l)=>s+l.falta,0)};
+  }).filter(g=>g.falta>0)
+    .sort((a,b)=>(a.p.entrega||'9999').localeCompare(b.p.entrega||'9999') || b.falta-a.falta || a.nombre.localeCompare(b.nombre));
+}
+function nvHtmlFaltanPorEmpresa(){
+  const grupos = nvFaltanPorEmpresa();
+  if(!grupos.length) return `<div class="nv-card"><div class="nv-tit">Cajas que faltan armar, por empresa</div><p class="nv-hint">No falta armar ninguna caja de los pedidos confirmados. 🎉</p></div>`;
+  const total = grupos.reduce((s,g)=>s+g.falta,0);
+  return `<div class="nv-card">
+    <div class="nv-row" style="justify-content:space-between;margin-bottom:6px;">
+      <div class="nv-tit" style="margin:0;">Cajas que faltan armar, por empresa</div>
+      <button class="nv-btn gold" onclick="nvImprimirFaltanPorEmpresa()">🖨 Imprimir / PDF</button>
+    </div>
+    <p class="nv-hint" style="margin-bottom:10px;">${grupos.length} pedido${grupos.length!==1?'s':''} · faltan <b style="color:var(--gold2);">${nvCant(total)}</b> cajas. Ordenado por fecha de entrega. Tocá una empresa para abrir su pedido.</p>
+    <div class="nv-tw"><table>
+      <thead><tr><th>Empresa</th><th>Entrega</th><th>Caja</th><th class="r">Pedidas</th><th class="r">Armadas</th><th class="r">Faltan</th></tr></thead>
+      <tbody>${grupos.map(g=>g.lineas.map((l,i)=>`<tr${i===0?' style="border-top:2px solid var(--border);"':''}>
+        ${i===0?`<td rowspan="${g.lineas.length}" style="vertical-align:top;"><a href="#" style="color:var(--white);font-weight:700;" onclick="event.preventDefault();nvVista='pedidos';nvPedidoSel='${g.p.id}';nvRender()">${escapeHtml(g.nombre)}</a>${g.lineas.length>1?`<div style="font-size:11px;opacity:.6;">Faltan ${nvCant(g.falta)} en total</div>`:''}</td>
+          <td rowspan="${g.lineas.length}" style="vertical-align:top;white-space:nowrap;">${g.p.entrega?nvFecha(g.p.entrega):'-'}</td>`:''}
+        <td>${escapeHtml(l.nombre)}${l.esp?' <span class="nv-tag-esp">ESP</span>':''}</td>
+        <td class="r">${nvCant(l.cant)}</td><td class="r" style="opacity:.7;">${nvCant(l.arm)}</td>
+        <td class="r" style="font-weight:700;color:var(--gold2);">${nvCant(l.falta)}</td></tr>`).join('')).join('')}
+        <tr><td style="font-weight:700;" colspan="5">Total</td><td class="r" style="font-weight:700;">${nvCant(total)}</td></tr>
+      </tbody></table></div>
+  </div>`;
+}
+function nvImprimirFaltanPorEmpresa(){
+  const grupos = nvFaltanPorEmpresa(), total = grupos.reduce((s,g)=>s+g.falta,0);
+  const w = window.open('', '_blank');
+  if(!w){ toast('El navegador bloqueó la ventana: permití ventanas emergentes', 'err'); return; }
+  const filas = grupos.map(g=>g.lineas.map((l,i)=>`<tr class="${i===0?'pri':''}">${i===0?`<td rowspan="${g.lineas.length}"><b>${escapeHtml(g.nombre)}</b></td><td rowspan="${g.lineas.length}">${g.p.entrega?nvFecha(g.p.entrega):'-'}</td>`:''}
+    <td>${escapeHtml(l.nombre)}</td><td class="r">${nvCant(l.cant)}</td><td class="r">${nvCant(l.arm)}</td><td class="r"><b>${nvCant(l.falta)}</b></td><td class="chk"></td></tr>`).join('')).join('');
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Cajas que faltan armar ${nvFecha(nvHoy())}</title>
+    <style>body{font-family:Arial,sans-serif;color:#111;margin:24px}h1{font-size:18px;margin:0 0 4px}.sub{font-size:12px;color:#555;margin-bottom:14px}
+    table{width:100%;border-collapse:collapse}th,td{border:1px solid #bbb;padding:5px 7px;font-size:12px;text-align:left;vertical-align:top}th{background:#eee}
+    .r{text-align:right}.chk{width:60px}tr.pri td{border-top:2px solid #555}tfoot td{font-weight:bold}@media print{body{margin:10mm}}</style></head><body>
+    <h1>Sabores Royal · Cajas navideñas que faltan armar</h1>
+    <div class="sub">Al ${nvFecha(nvHoy())} · ${grupos.length} pedidos · faltan ${nvCant(total)} cajas · ordenado por fecha de entrega</div>
+    <table><thead><tr><th>Empresa</th><th>Entrega</th><th>Caja</th><th class="r">Pedidas</th><th class="r">Armadas</th><th class="r">Faltan</th><th>Hecho</th></tr></thead>
+    <tbody>${filas}</tbody><tfoot><tr><td colspan="5">Total</td><td class="r">${nvCant(total)}</td><td></td></tr></tfoot></table>
+    <script>window.onload=()=>window.print();<\/script></body></html>`);
+  w.document.close();
+}
 function nvEstadoFoto(html){ nvFotoEstado = html; nvRender(); }
 function nvDesdeFoto(){
   const inp = document.createElement('input');
@@ -5858,6 +5907,71 @@ async function nvPedidoDesdeLectura(r){
 }
 
 // ---- Modelos ----
+// ---- Carteles de las cajas para el local (A4, uno por modelo) ----
+// Se arman con el contenido y precio cargados en cada modelo. En la ventana se
+// eligen las cajas y se puede corregir cualquier texto antes de imprimir.
+function nvImprimirCarteles(){
+  const modelos = nvModelosFijos().filter(m=>Object.values(m.items||{}).some(c=>+c>0));
+  if(!modelos.length){ toast('No hay modelos con artículos cargados', 'err'); return; }
+  const w = window.open('', '_blank');
+  if(!w){ toast('El navegador bloqueó la ventana: permití ventanas emergentes', 'err'); return; }
+  const esc = escapeHtml, num = n=>Math.round(+n||0).toLocaleString('es-AR');
+  const paginas = modelos.map((m,i)=>{
+    const items = Object.entries(m.items||{}).filter(([,c])=>+c>0).map(([a,c])=>(+c>1 ? nvCant(c)+' ' : '') + nvArt(a).nombre);
+    return `<section class="page" id="pg${i}">
+  <header><img src="${location.origin}/logo.png" alt=""><div><div class="kicker">Cajas Navideñas ${new Date().getFullYear()}</div><div class="brand">Sabores Royal</div></div></header>
+  <div class="titulo"><h1>${esc(m.nombre)}</h1></div>
+  <div class="precio">$${num(m.precio)}<small>,00</small></div>
+  <div class="cont">Contenido · ${items.length} artículo${items.length!==1?'s':''}</div>
+  <ul>${items.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>
+  <footer>Precios vigentes al ${nvFecha(nvHoy())} · Sabores Royal · Rosario</footer>
+</section>`; }).join('');
+  w.document.write(`<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Carteles cajas navideñas ${nvFecha(nvHoy())}</title>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+@page{size:A4;margin:0}
+*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+body{margin:0;font-family:Inter,Arial,sans-serif;color:#0f1c45;background:#d9dbe3}
+.barra{position:sticky;top:0;z-index:5;background:#0f1c45;color:#fff;padding:12px 16px;display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center;font-size:14px}
+.barra b{color:#e0bb4a}.barra label{display:inline-flex;gap:5px;align-items:center;cursor:pointer}
+.barra button{background:#c5a028;color:#0f1c45;border:0;border-radius:8px;padding:9px 16px;font-weight:700;font-size:14px;cursor:pointer}
+.ayuda{flex-basis:100%;font-size:12.5px;opacity:.8}
+.page{width:210mm;height:297mm;padding:16mm 18mm 14mm;position:relative;overflow:hidden;background:#fff;margin:14px auto;box-shadow:0 2px 12px rgba(0,0,0,.25)}
+.page.off{display:none}
+.page::before{content:"";position:absolute;inset:7mm;border:1.2mm solid #0f1c45;border-radius:4mm}
+.page::after{content:"";position:absolute;inset:9.5mm;border:.4mm solid #c5a028;border-radius:3mm}
+.page>*{position:relative;z-index:1}
+header{display:flex;align-items:center;gap:5mm;padding:4mm 4mm 0}
+header img{width:24mm}
+.kicker{font-size:12pt;letter-spacing:.18em;text-transform:uppercase;color:#a8861c;font-weight:600}
+.brand{font-family:'Playfair Display',serif;font-size:20pt;font-weight:700}
+.titulo{margin:9mm 4mm 0}
+h1{font-family:'Playfair Display',serif;font-size:54pt;font-weight:800;margin:0;line-height:1}
+.precio{margin:4mm 4mm 0;font-family:'Playfair Display',serif;font-size:40pt;font-weight:700;color:#a8861c}
+.precio small{font-size:20pt}
+.cont{margin:7mm 4mm 2mm;font-size:11pt;letter-spacing:.14em;text-transform:uppercase;font-weight:600;border-bottom:.5mm solid #c5a028;padding-bottom:2mm}
+ul{list-style:none;margin:0 4mm;padding:0}
+li{font-size:14pt;padding:2.2mm 0 2.2mm 9mm;border-bottom:.25mm solid #e6dcc0;position:relative}
+li::before{content:"★";position:absolute;left:0;top:2mm;color:#c5a028;font-size:12pt}
+ul.chico li{font-size:12pt;padding:1.5mm 0 1.5mm 8mm}ul.chico li::before{top:1.3mm;font-size:10.5pt}
+.page>footer{position:absolute;left:18mm;right:18mm;bottom:12mm;text-align:center;font-size:9.5pt;color:#6b7390}
+[contenteditable]:focus{outline:2px dashed #c5a028;outline-offset:2px}
+@media print{body{background:#fff}.barra{display:none}.page{margin:0;box-shadow:none;page-break-after:always}}
+</style></head><body>
+<div class="barra"><b>Carteles de las cajas</b>
+${modelos.map((m,i)=>`<label><input type="checkbox" checked onchange="document.getElementById('pg${i}').classList.toggle('off',!this.checked)"> ${esc(m.nombre)}</label>`).join('')}
+<button onclick="window.print()">🖨 Imprimir / PDF</button>
+<div class="ayuda">Destildá las cajas que no querés imprimir. Podés tocar cualquier texto de la hoja para corregirlo antes de imprimir (no cambia nada en la app). En la impresión elegí A4 y escala 100%.</div></div>
+${paginas}
+<script>
+document.querySelectorAll('.page h1,.page .precio,.page li,.page footer').forEach(e=>e.contentEditable='true');
+// Si la lista no entra en la hoja, achica la letra
+function ajustar(){ document.querySelectorAll('.page').forEach(pg=>{ const ul=pg.querySelector('ul'), f=pg.querySelector('footer');
+  ul.classList.remove('chico'); if(ul.getBoundingClientRect().bottom > f.getBoundingClientRect().top-6) ul.classList.add('chico'); }); }
+(document.fonts?document.fonts.ready:Promise.resolve()).then(ajustar);
+<\/script></body></html>`);
+  w.document.close();
+}
 function nvNuevoModelo(){
   const id = nvId('nm');
   nvData.modelos[id] = {id, nombre:'Nueva caja', precio:0, items:{}};
@@ -6142,6 +6256,7 @@ function nvHtml(){
           <tr><td style="font-weight:700;">Total</td><td></td><td class="r" style="font-weight:700;">${nvCant(resumen.reduce((s,r)=>s+r.cajas,0))}</td><td class="r">${nvCant(resumen.reduce((s,r)=>s+r.armadas,0))}</td><td class="r" style="font-weight:700;">${nvCant(resumen.reduce((s,r)=>s+r.cajas-r.armadas,0))}</td></tr>
         </tbody></table></div>
     </div>`;
+    html += nvHtmlFaltanPorEmpresa();
     html += `<div class="nv-card">
       <div class="nv-tit">Lo que falta comprar o apartar</div>
       <p class="nv-hint" style="margin-bottom:10px;">"Necesito en total" junta todos los pedidos confirmados, armados y entregados de todos los clientes: las cajas de cada modelo por lo que lleva cada una, más los cambios de cada pedido. "Ya usado" es la mercadería de las cajas que ya se armaron, y "Para armar" la de las que faltan. Para cargar tu stock usá una de las dos columnas: en <b>"En depósito hoy"</b> poné lo que contaste hoy en el depósito (la app le suma sola lo ya usado), o en "Comprado o apartado" el total que compraste o separaste para Navidad en toda la temporada.</p>
@@ -6176,7 +6291,7 @@ function nvHtml(){
     const m = nvModeloSel && nvData.modelos[nvModeloSel];
     const modelos = nvModelosFijos();
     html += `<div class="nv-card">
-      <div class="nv-row" style="justify-content:space-between;margin-bottom:10px;"><div class="nv-tit" style="margin:0;">Modelos de caja</div><button class="nv-btn gold" onclick="nvNuevoModelo()">+ Nuevo modelo</button></div>
+      <div class="nv-row" style="justify-content:space-between;margin-bottom:10px;"><div class="nv-tit" style="margin:0;">Modelos de caja</div><span class="nv-row" style="gap:8px;"><button class="nv-btn" onclick="nvImprimirCarteles()">🖨 Imprimir carteles</button><button class="nv-btn gold" onclick="nvNuevoModelo()">+ Nuevo modelo</button></span></div>
       ${modelos.length ? `<div class="nv-tw"><table>
         <thead><tr><th>Modelo</th><th class="r">Vendidas</th><th class="r">Artículos</th><th class="r">Costo</th><th class="r">Precio de venta</th><th class="r">Ganancia</th><th class="r">Precio de lista</th></tr></thead>
         <tbody>${(()=>{ const vend = nvVentasPorModelo(nvPedidos()); return modelos.map(x=>{ const c = nvModeloCosto(x), g = (+x.precio||0)-c, v = vend[x.id]; return `<tr class="click" style="${x.id===nvModeloSel?'background:rgba(255,255,255,0.05);':''}" onclick="nvModeloSel='${x.id}';nvCatRes=[];nvRender()">
