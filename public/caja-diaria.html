@@ -488,6 +488,11 @@ tr:hover td { background:var(--surface2); }
     </div>
     <div class="res-sep"></div>
     <div class="res-item">
+      <div class="res-label">Transferencia</div>
+      <div class="res-val" style="color:#22d3ee" id="resTransf">$0</div>
+    </div>
+    <div class="res-sep"></div>
+    <div class="res-item">
       <div class="res-label">Venta Negro</div>
       <div class="res-val" style="color:var(--purple)" id="resNegro">$0</div>
       <div style="font-size:10px;color:var(--muted);margin-top:2px;" id="resNegroPct">0% del total</div>
@@ -1890,7 +1895,7 @@ function updateOptionalBadge(d) {
   const btn = document.getElementById('btnToggleCajasOpc');
   const hasData = [3,4].some(i => {
     const c = day.cajas[i] || {};
-    return (parseFloat(c.efectivo)||0) > 0 || (parseFloat(c.tarjetas)||0) > 0;
+    return (parseFloat(c.efectivo)||0) > 0 || (parseFloat(c.tarjetas)||0) > 0 || (parseFloat(c.transferencia)||0) > 0;
   });
   if(hasData) {
     const cont = document.getElementById('cajasOpcionalesContainer');
@@ -1974,13 +1979,17 @@ function renderCajas(day, d) {
           <label>N° Lote Fiserv</label>
           <input type="text" placeholder="Ej: 001234" value="${caja.loteFiserv||''}" oninput="setCajaField('${d}',${i},'loteFiserv',this.value)">
         </div>
+      </div>
+      <div class="mb8">
+        <label style="color:var(--cyan,#22d3ee)">Transferencia ($)</label>
+        <input type="number" placeholder="0" value="${caja.transferencia||''}" oninput="setCajaField('${d}',${i},'transferencia',this.value)" style="border-color:color-mix(in srgb, #22d3ee 30%, transparent);">
       </div>` : ''}
       ${!esCentral ? `
       <div class="mb8">
         <label style="color:var(--purple)">Venta Negro ($)</label>
         <div style="display:flex;align-items:center;gap:8px;">
           <input type="number" placeholder="0" value="${caja.negro||''}" oninput="setCajaField('${d}',${i},'negro',this.value)" style="border-color:color-mix(in srgb, var(--purple) 30%, transparent);flex:1;">
-          <div id="pctNegroCaja_${i}" style="font-family:var(--mono);font-size:13px;color:var(--purple);white-space:nowrap;min-width:52px;text-align:right;">${(()=>{const tot=(parseFloat(caja.efectivo)||0)+(parseFloat(caja.ajusteEfectivo)||0)+(parseFloat(caja.tarjetas)||0);const neg=parseFloat(caja.negro)||0;return tot>0?Math.round(neg/tot*100)+'%':'0%';})()}</div>
+          <div id="pctNegroCaja_${i}" style="font-family:var(--mono);font-size:13px;color:var(--purple);white-space:nowrap;min-width:52px;text-align:right;">${(()=>{const tot=(parseFloat(caja.efectivo)||0)+(parseFloat(caja.ajusteEfectivo)||0)+(parseFloat(caja.tarjetas)||0)+(parseFloat(caja.transferencia)||0);const neg=parseFloat(caja.negro)||0;return tot>0?Math.round(neg/tot*100)+'%':'0%';})()}</div>
         </div>
       </div>
       <div class="mb8">
@@ -2009,7 +2018,7 @@ function renderCajas(day, d) {
       <div style="display:flex;flex-wrap:wrap;gap:10px;">
         <div class="stat" style="flex:1;min-width:120px;">
           <div class="stat-label">Venta Total</div>
-          <div class="stat-value gold" id="totalCaja_${i}">${pesos((parseFloat(caja.efectivo)||0)+(parseFloat(caja.ajusteEfectivo)||0)+(parseFloat(caja.tarjetas)||0))}</div>
+          <div class="stat-value gold" id="totalCaja_${i}">${pesos((parseFloat(caja.efectivo)||0)+(parseFloat(caja.ajusteEfectivo)||0)+(parseFloat(caja.tarjetas)||0)+(parseFloat(caja.transferencia)||0))}</div>
         </div>
         <div class="stat" style="flex:1;min-width:120px;">
           <div class="stat-label">Gastos</div>
@@ -2159,7 +2168,7 @@ function setCajaField(d,i,field,val) {
   const tar = parseFloat(caja.tarjetas)||0;
   const neg = parseFloat(caja.negro)||0;
   const gastos = (caja.gastos||[]).reduce((s,g)=>s+(parseFloat(g.monto)||0),0);
-  const ventaTotal = efReal + tar;
+  const ventaTotal = efReal + tar + (parseFloat(caja.transferencia)||0);
 
   // efectivo real display (solo cajas 0 y 1; central se calcula aparte)
   if(i !== 2) {
@@ -2220,7 +2229,7 @@ function updateGastosCajaTotal(d,i) {
   const tar = parseFloat(caja.tarjetas)||0;
   if(i !== 2) {
     const elTotal = document.getElementById(`totalCaja_${i}`);
-    if(elTotal) elTotal.textContent = pesos(efReal+tar);
+    if(elTotal) elTotal.textContent = pesos(efReal+tar+(parseFloat(caja.transferencia)||0));
     const elNeto = document.getElementById(`netoCaja_${i}`);
     if(elNeto) elNeto.textContent = pesos(efReal - total);
   }
@@ -2268,6 +2277,7 @@ function updateResumen(d) {
   document.getElementById('resTotal').textContent = pesos(s.total);
   document.getElementById('resEfectivo').textContent = pesos(s.efectivo);
   document.getElementById('resTarjeta').textContent = pesos(s.tarjeta);
+  { const el = document.getElementById('resTransf'); if(el) el.textContent = pesos(s.transf); }
   { const el = document.getElementById('resTarjetaSplit'); if(el) el.innerHTML = `<span class="blue">Payway ${pesos(s.payway)}</span> · <span class="fiserv">Fiserv ${pesos(s.fiserv)}</span>`; }
   document.getElementById('resNegro').textContent = pesos(s.negro);
   const pct = s.total>0 ? Math.round(s.negro/s.total*100) : 0;
@@ -2403,8 +2413,8 @@ function getDateRange(days) {
 
 function dayStats(dateStr) {
   const day = state.dias[dateStr];
-  if(!day) return {total:0,tarjeta:0,payway:0,fiserv:0,gastos:0,tickets:0,efectivo:0,negro:0,gastosCentral:0};
-  let total=0,tarjeta=0,payway=0,fiserv=0,gastos=0,tickets=0,efectivo=0,negro=0,gastosCentral=0;
+  if(!day) return {total:0,tarjeta:0,payway:0,fiserv:0,transf:0,gastos:0,tickets:0,efectivo:0,negro:0,gastosCentral:0};
+  let total=0,tarjeta=0,payway=0,fiserv=0,transf=0,gastos=0,tickets=0,efectivo=0,negro=0,gastosCentral=0;
   day.cajas.forEach((c,i)=>{
     if(i === 2) {
       // Caja Central: NO suma a venta. Solo contabilizamos sus salidas aparte.
@@ -2413,26 +2423,28 @@ function dayStats(dateStr) {
     }
     const ef=(parseFloat(c.efectivo)||0)+(parseFloat(c.ajusteEfectivo)||0);
     const tar=parseFloat(c.tarjetas)||0, neg=parseFloat(c.negro)||0, fs=tarjFiservNum(c);
-    total+=ef+tar; tarjeta+=tar; efectivo+=ef; negro+=neg; fiserv+=fs; payway+=tar-fs;
+    const tr=parseFloat(c.transferencia)||0;
+    total+=ef+tar+tr; tarjeta+=tar; efectivo+=ef; negro+=neg; fiserv+=fs; payway+=tar-fs; transf+=tr;
     tickets+=parseInt(c.tickets)||0;
     (c.gastos||[]).forEach(g=>gastos+=parseFloat(g.monto)||0);
   });
   // Remove double-counted gastos from optional cajas (3 and 4) if they overlap
   // No change needed: cajas 3 and 4 are regular cajas, they already counted correctly above
-  return {total,tarjeta,payway,fiserv,gastos,tickets,efectivo,negro,gastosCentral};
+  return {total,tarjeta,payway,fiserv,transf,gastos,tickets,efectivo,negro,gastosCentral};
 }
 // Lo cobrado por Fiserv. Payway es el resto del total de tarjetas, así los días
 // cargados antes de separarlas quedan todos como Payway.
 function tarjFiservNum(c){ return Math.min(parseFloat(c.tarjetas)||0, parseFloat(c.tarjFiserv)||0); }
 // Debajo del total de tarjetas: cuánto fue por cada una.
-function tarjSplitHtml(pw, fs){
-  return `<div style="font-size:11px;margin-top:4px;"><span class="blue">Payway ${pesos(pw)}</span> · <span class="fiserv">Fiserv ${pesos(fs)}</span></div>`;
+function tarjSplitHtml(pw, fs, tr){
+  return `<div style="font-size:11px;margin-top:4px;"><span class="blue">Payway ${pesos(pw)}</span> · <span class="fiserv">Fiserv ${pesos(fs)}</span></div>`
+    + (tr ? `<div style="font-size:11px;margin-top:2px;color:#22d3ee;">+ Transferencias ${pesos(tr)}</div>` : '');
 }
 
 // ── STATS TODAS LAS CAJAS ──
 function dayCajaStats(dateStr, cajaIdx) {
   const day = state.dias[dateStr];
-  if(!day || !day.cajas[cajaIdx]) return {total:0,tarjeta:0,payway:0,fiserv:0,gastos:0,tickets:0,efectivo:0,negro:0};
+  if(!day || !day.cajas[cajaIdx]) return {total:0,tarjeta:0,payway:0,fiserv:0,transf:0,gastos:0,tickets:0,efectivo:0,negro:0};
   const c = day.cajas[cajaIdx];
   const ef = (parseFloat(c.efectivo)||0) + (parseFloat(c.ajusteEfectivo)||0);
   const tar = parseFloat(c.tarjetas)||0;
@@ -2440,7 +2452,8 @@ function dayCajaStats(dateStr, cajaIdx) {
   const tkt = parseInt(c.tickets)||0;
   const gst = (c.gastos||[]).reduce((s,g)=>s+(parseFloat(g.monto)||0),0);
   const fs = tarjFiservNum(c);
-  return { total: ef+tar, tarjeta: tar, payway: tar-fs, fiserv: fs, efectivo: ef, negro: neg, tickets: tkt, gastos: gst, cajero: c.cajero||'—' };
+  const tr = parseFloat(c.transferencia)||0;
+  return { total: ef+tar+tr, tarjeta: tar, payway: tar-fs, fiserv: fs, transf: tr, efectivo: ef, negro: neg, tickets: tkt, gastos: gst, cajero: c.cajero||'—' };
 }
 
 function renderStatsTodas(container, range) {
@@ -2449,7 +2462,7 @@ function renderStatsTodas(container, range) {
   const sumTotal = totals.reduce((a,b)=>a+b.total,0);
   const sumEf = totals.reduce((a,b)=>a+b.efectivo,0);
   const sumTar = totals.reduce((a,b)=>a+b.tarjeta,0);
-  const sumPw = totals.reduce((a,b)=>a+b.payway,0), sumFs = totals.reduce((a,b)=>a+b.fiserv,0);
+  const sumPw = totals.reduce((a,b)=>a+b.payway,0), sumFs = totals.reduce((a,b)=>a+b.fiserv,0), sumTr = totals.reduce((a,b)=>a+(b.transf||0),0);
   const sumNeg = totals.reduce((a,b)=>a+b.negro,0);
   const sumTk = totals.reduce((a,b)=>a+b.tickets,0);
   const sumGst = totals.reduce((a,b)=>a+b.gastos,0);
@@ -2474,7 +2487,7 @@ function renderStatsTodas(container, range) {
       <div class="grid4 mb16">
         <div class="stat"><div class="stat-label">Venta Total</div><div class="stat-value gold">${pesos(sumTotal)}</div></div>
         <div class="stat"><div class="stat-label">Efectivo</div><div class="stat-value green">${pesos(sumEf)}</div></div>
-        <div class="stat"><div class="stat-label">Tarjeta</div><div class="stat-value blue">${pesos(sumTar)}</div>${tarjSplitHtml(sumPw,sumFs)}</div>
+        <div class="stat"><div class="stat-label">Tarjeta</div><div class="stat-value blue">${pesos(sumTar)}</div>${tarjSplitHtml(sumPw,sumFs,sumTr)}</div>
         <div class="stat"><div class="stat-label">Gastos</div><div class="stat-value red">${pesos(sumGst)}</div></div>
       </div>
       <div class="grid4">
@@ -2535,6 +2548,7 @@ function renderTablaDiariaTodas(range) {
       <td class="num green">${pesos(ds.efectivo)}</td>
       <td class="num blue">${pesos(ds.payway)}</td>
       <td class="num fiserv">${pesos(ds.fiserv)}</td>
+      <td class="num" style="color:#22d3ee">${pesos(ds.transf)}</td>
       <td class="num purple">${pesos(ds.negro)}</td>
       <td class="num" style="color:var(--muted)">${ds.total>0?Math.round(ds.negro/ds.total*100):0}%</td>
       <td class="num gold">${pesos(ds.total)}</td>
@@ -2551,6 +2565,7 @@ function renderTablaDiariaTodas(range) {
         <td class="num green">${esCentral?'—':pesos(cs.efectivo)}</td>
         <td class="num blue">${esCentral?'—':pesos(cs.payway)}</td>
         <td class="num fiserv">${esCentral?'—':pesos(cs.fiserv)}</td>
+        <td class="num" style="color:#22d3ee">${esCentral?'—':pesos(cs.transf)}</td>
         <td class="num purple">${esCentral?'—':pesos(cs.negro)}</td>
         <td class="num" style="color:var(--muted)">${esCentral?'—':cs.total>0?Math.round(cs.negro/cs.total*100)+'%':'0%'}</td>
         <td class="num yellow">${esCentral?'—':pesos(cs.total)}</td>
@@ -2570,6 +2585,7 @@ function renderTablaDiariaTodas(range) {
           <th class="num green">Efectivo</th>
           <th class="num blue">Payway</th>
           <th class="num fiserv">Fiserv</th>
+          <th class="num" style="color:#22d3ee">Transf.</th>
           <th class="num" style="color:var(--purple)">Negro</th>
           <th class="num">% Negro</th>
           <th class="num yellow">Total</th>
@@ -2590,11 +2606,11 @@ function renderStatsCajaIndividual(container, range, cajaIdx) {
   const color = colores[cajaIdx] || '#c5a028';
 
   // Acumular stats del período para esta caja
-  let sumTotal=0,sumEf=0,sumTar=0,sumPw=0,sumFs=0,sumNeg=0,sumTk=0,sumGst=0;
+  let sumTotal=0,sumEf=0,sumTar=0,sumPw=0,sumFs=0,sumTr=0,sumNeg=0,sumTk=0,sumGst=0;
   const diasConDatos = range.filter(d=>state.dias[d]&&state.dias[d].cajas[cajaIdx]);
   diasConDatos.forEach(d=>{
     const cs=dayCajaStats(d,cajaIdx);
-    sumTotal+=cs.total; sumEf+=cs.efectivo; sumTar+=cs.tarjeta; sumPw+=cs.payway; sumFs+=cs.fiserv;
+    sumTotal+=cs.total; sumEf+=cs.efectivo; sumTar+=cs.tarjeta; sumPw+=cs.payway; sumFs+=cs.fiserv; sumTr+=cs.transf;
     sumNeg+=cs.negro; sumTk+=cs.tickets; sumGst+=cs.gastos;
   });
   const ventasDias = diasConDatos.map(d=>dayCajaStats(d,cajaIdx).total).filter(v=>v>0);
@@ -2620,7 +2636,7 @@ function renderStatsCajaIndividual(container, range, cajaIdx) {
       <div class="grid4 mb16">
         <div class="stat"><div class="stat-label">Venta Total</div><div class="stat-value" style="color:${color}">${pesos(sumTotal)}</div></div>
         <div class="stat"><div class="stat-label">Efectivo</div><div class="stat-value green">${pesos(sumEf)}</div></div>
-        <div class="stat"><div class="stat-label">Tarjeta</div><div class="stat-value blue">${pesos(sumTar)}</div>${tarjSplitHtml(sumPw,sumFs)}</div>
+        <div class="stat"><div class="stat-label">Tarjeta</div><div class="stat-value blue">${pesos(sumTar)}</div>${tarjSplitHtml(sumPw,sumFs,sumTr)}</div>
         <div class="stat"><div class="stat-label">Gastos</div><div class="stat-value red">${pesos(sumGst)}</div></div>
       </div>
       <div class="grid4">
@@ -2697,16 +2713,16 @@ function renderStatsComparativoMeses(container, cajaIdx) {
   const statsFn = isTodas ? dayStats : (d=>dayCajaStats(d, cajaIdx));
 
   const filas = Object.keys(porMes).sort().map(mesKey => {
-    let sumTotal=0,sumEf=0,sumTar=0,sumPw=0,sumFs=0,sumNeg=0,sumTk=0,sumGst=0,diasLaborables=0,diasFeriados=0;
+    let sumTotal=0,sumEf=0,sumTar=0,sumPw=0,sumFs=0,sumTr=0,sumNeg=0,sumTk=0,sumGst=0,diasLaborables=0,diasFeriados=0;
     const fechasLaborables = [];
     porMes[mesKey].forEach(d=>{
       const s = statsFn(d);
-      sumTotal+=s.total; sumEf+=s.efectivo; sumTar+=s.tarjeta; sumPw+=s.payway; sumFs+=s.fiserv; sumNeg+=s.negro; sumTk+=s.tickets; sumGst+=s.gastos;
+      sumTotal+=s.total; sumEf+=s.efectivo; sumTar+=s.tarjeta; sumPw+=s.payway; sumFs+=s.fiserv; sumTr+=(s.transf||0); sumNeg+=s.negro; sumTk+=s.tickets; sumGst+=s.gastos;
       if(s.total>0) { diasLaborables++; fechasLaborables.push(d); }
       if(state.dias[d] && state.dias[d].feriado) diasFeriados++;
     });
     const climaLab = climaStatsFechas(fechasLaborables);
-    return { mesKey, sumTotal, sumEf, sumTar, sumPw, sumFs, sumNeg, sumTk, sumGst, diasLaborables, diasFeriados, climaLab, promDiario: diasLaborables>0?sumTotal/diasLaborables:0, ticketProm: sumTk>0?sumTotal/sumTk:0, resultado: sumTotal-sumGst };
+    return { mesKey, sumTotal, sumEf, sumTar, sumPw, sumFs, sumTr, sumNeg, sumTk, sumGst, diasLaborables, diasFeriados, climaLab, promDiario: diasLaborables>0?sumTotal/diasLaborables:0, ticketProm: sumTk>0?sumTotal/sumTk:0, resultado: sumTotal-sumGst };
   });
 
   filas.forEach((f,i)=>{
@@ -2720,6 +2736,7 @@ function renderStatsComparativoMeses(container, cajaIdx) {
       <td class="num green">${pesos(f.sumEf)}</td>
       <td class="num blue">${pesos(f.sumPw)}</td>
       <td class="num fiserv">${pesos(f.sumFs)}</td>
+      <td class="num" style="color:#22d3ee">${pesos(f.sumTr)}</td>
       <td class="num purple">${pesos(f.sumNeg)}</td>
       <td class="num red">${pesos(f.sumGst)}</td>
       <td class="num ${f.resultado>=0?'green':'red'}">${pesos(f.resultado)}</td>
@@ -2749,6 +2766,7 @@ function renderStatsComparativoMeses(container, cajaIdx) {
             <th class="num green">Efectivo</th>
             <th class="num blue">Payway</th>
           <th class="num fiserv">Fiserv</th>
+          <th class="num" style="color:#22d3ee">Transf.</th>
             <th class="num" style="color:var(--purple)">Negro</th>
             <th class="num red">Gastos</th>
             <th class="num">Resultado neto</th>
@@ -2804,6 +2822,7 @@ function renderTablaDiariaCaja(range, cajaIdx, nombre, color) {
       <td class="num green">${pesos(cs.efectivo)}</td>
       <td class="num blue">${pesos(cs.payway)}</td>
       <td class="num fiserv">${pesos(cs.fiserv)}</td>
+      <td class="num" style="color:#22d3ee">${pesos(cs.transf)}</td>
       <td class="num purple">${pesos(cs.negro)}</td>
       <td class="num" style="color:var(--muted)">${pctNeg}%</td>
       <td class="num" style="color:${color};font-weight:600;">${pesos(cs.total)}</td>
@@ -2813,8 +2832,8 @@ function renderTablaDiariaCaja(range, cajaIdx, nombre, color) {
   }).join('');
 
   // Totales
-  let tEf=0,tTar=0,tPw=0,tFs=0,tNeg=0,tTot=0,tGst=0,tTk=0;
-  diasConDatos.forEach(d=>{const cs=dayCajaStats(d,cajaIdx);tEf+=cs.efectivo;tTar+=cs.tarjeta;tPw+=cs.payway;tFs+=cs.fiserv;tNeg+=cs.negro;tTot+=cs.total;tGst+=cs.gastos;tTk+=cs.tickets;});
+  let tEf=0,tTar=0,tPw=0,tFs=0,tTr=0,tNeg=0,tTot=0,tGst=0,tTk=0;
+  diasConDatos.forEach(d=>{const cs=dayCajaStats(d,cajaIdx);tEf+=cs.efectivo;tTar+=cs.tarjeta;tPw+=cs.payway;tFs+=cs.fiserv;tTr+=cs.transf;tNeg+=cs.negro;tTot+=cs.total;tGst+=cs.gastos;tTk+=cs.tickets;});
 
   return `<div class="card mb16">
     <div class="card-title"><div class="dot" style="background:${color}"></div>HISTÓRICO DIARIO — ${nombre}</div>
@@ -2825,6 +2844,7 @@ function renderTablaDiariaCaja(range, cajaIdx, nombre, color) {
           <th class="num green">Efectivo</th>
           <th class="num blue">Payway</th>
           <th class="num fiserv">Fiserv</th>
+          <th class="num" style="color:#22d3ee">Transf.</th>
           <th class="num" style="color:var(--purple)">Negro</th>
           <th class="num">% Negro</th>
           <th class="num" style="color:${color}">Total</th>
@@ -2838,6 +2858,7 @@ function renderTablaDiariaCaja(range, cajaIdx, nombre, color) {
             <td class="num green">${pesos(tEf)}</td>
             <td class="num blue">${pesos(tPw)}</td>
             <td class="num fiserv">${pesos(tFs)}</td>
+            <td class="num" style="color:#22d3ee">${pesos(tTr)}</td>
             <td class="num purple">${pesos(tNeg)}</td>
             <td class="num" style="color:var(--muted)">${tTot>0?Math.round(tNeg/tTot*100):0}%</td>
             <td class="num" style="color:${color}">${pesos(tTot)}</td>
@@ -2905,14 +2926,14 @@ function exportarExcel(opts) {
   // ── HOJA 1: Resumen diario (todas las cajas) ──
   if(opts.resumen){
     const resumenRows = [
-      ['Fecha','Efectivo Total','Tarjeta Total','Payway','Fiserv','Negro Total','% Negro','Venta Total','Gastos Total','Tickets','Resultado Neto']
+      ['Fecha','Efectivo Total','Tarjeta Total','Payway','Fiserv','Transferencia','Negro Total','% Negro','Venta Total','Gastos Total','Tickets','Resultado Neto']
     ];
     range.filter(d=>state.dias[d]).forEach(d=>{
       const s = dayStats(d);
       const fecha = d.slice(8)+'/'+d.slice(5,7)+'/'+d.slice(0,4);
       resumenRows.push([
         fecha,
-        s.efectivo, s.tarjeta, s.payway, s.fiserv, s.negro,
+        s.efectivo, s.tarjeta, s.payway, s.fiserv, s.transf, s.negro,
         s.total>0?+(s.negro/s.total*100).toFixed(1):0,
         s.total, s.gastos, s.tickets,
         s.total-s.gastos
@@ -2938,13 +2959,13 @@ function exportarExcel(opts) {
     [0,1,3,4].forEach(ci => {
       const nombre = nombres[ci];
       const cajaRows = [
-        ['Fecha','Cajero','Efectivo','Tarjeta','Payway','Fiserv','Negro','% Negro','Total','Gastos','Tickets']
+        ['Fecha','Cajero','Efectivo','Tarjeta','Payway','Fiserv','Transferencia','Negro','% Negro','Total','Gastos','Tickets']
       ];
       range.filter(d=>state.dias[d]&&state.dias[d].cajas[ci]).forEach(d=>{
         const cs = dayCajaStats(d,ci);
         const fecha = d.slice(8)+'/'+d.slice(5,7)+'/'+d.slice(0,4);
         cajaRows.push([
-          fecha, cs.cajero, cs.efectivo, cs.tarjeta, cs.payway, cs.fiserv, cs.negro,
+          fecha, cs.cajero, cs.efectivo, cs.tarjeta, cs.payway, cs.fiserv, cs.transf, cs.negro,
           cs.total>0?+(cs.negro/cs.total*100).toFixed(1):0,
           cs.total, cs.gastos, cs.tickets
         ]);
@@ -2996,25 +3017,25 @@ function exportarExcelCompleto() {
   const wb = XLSX.utils.book_new();
 
   // Hoja resumen general
-  const resRows = [['Fecha','Efectivo','Tarjeta','Payway','Fiserv','Negro','% Negro','Total','Gastos','Tickets','Neto']];
+  const resRows = [['Fecha','Efectivo','Tarjeta','Payway','Fiserv','Transferencia','Negro','% Negro','Total','Gastos','Tickets','Neto']];
   allDates.forEach(d=>{
     const s=dayStats(d);
     const f=d.slice(8)+'/'+d.slice(5,7)+'/'+d.slice(0,4);
-    resRows.push([f,s.efectivo,s.tarjeta,s.payway,s.fiserv,s.negro,s.total>0?+(s.negro/s.total*100).toFixed(1):0,s.total,s.gastos,s.tickets,s.total-s.gastos]);
+    resRows.push([f,s.efectivo,s.tarjeta,s.payway,s.fiserv,s.transf,s.negro,s.total>0?+(s.negro/s.total*100).toFixed(1):0,s.total,s.gastos,s.tickets,s.total-s.gastos]);
   });
   const wsR=XLSX.utils.aoa_to_sheet(resRows);
   wsR['!cols']=[{wch:12},{wch:14},{wch:14},{wch:14},{wch:14},{wch:12},{wch:10},{wch:14},{wch:12},{wch:10},{wch:14}];
   XLSX.utils.book_append_sheet(wb,wsR,'Resumen General');
 
   // Hoja detalle completo (una fila por caja por día)
-  const detRows=[['Fecha','Caja','Cajero','Efectivo','Tarjeta','Payway','Fiserv','Negro','% Negro','Total','Gastos','Tickets']];
+  const detRows=[['Fecha','Caja','Cajero','Efectivo','Tarjeta','Payway','Fiserv','Transferencia','Negro','% Negro','Total','Gastos','Tickets']];
   allDates.forEach(d=>{
     const day=state.dias[d];
     const f=d.slice(8)+'/'+d.slice(5,7)+'/'+d.slice(0,4);
     day.cajas.forEach((c,i)=>{
       if(i===2) return; // omitir Central en ventas
       const cs=dayCajaStats(d,i);
-      detRows.push([f,nombres[i]||'Caja '+(i+1),cs.cajero,cs.efectivo,cs.tarjeta,cs.payway,cs.fiserv,cs.negro,cs.total>0?+(cs.negro/cs.total*100).toFixed(1):0,cs.total,cs.gastos,cs.tickets]);
+      detRows.push([f,nombres[i]||'Caja '+(i+1),cs.cajero,cs.efectivo,cs.tarjeta,cs.payway,cs.fiserv,cs.transf,cs.negro,cs.total>0?+(cs.negro/cs.total*100).toFixed(1):0,cs.total,cs.gastos,cs.tickets]);
     });
   });
   const wsD=XLSX.utils.aoa_to_sheet(detRows);
@@ -3039,11 +3060,11 @@ function exportarExcelCompleto() {
   // Hojas individuales por caja
   [0,1,3,4].forEach(ci=>{
     const nombre=nombres[ci];
-    const cRows=[['Fecha','Cajero','Efectivo','Tarjeta','Payway','Fiserv','Negro','% Negro','Total','Gastos','Tickets']];
+    const cRows=[['Fecha','Cajero','Efectivo','Tarjeta','Payway','Fiserv','Transferencia','Negro','% Negro','Total','Gastos','Tickets']];
     allDates.filter(d=>state.dias[d]&&state.dias[d].cajas[ci]).forEach(d=>{
       const cs=dayCajaStats(d,ci);
       const f=d.slice(8)+'/'+d.slice(5,7)+'/'+d.slice(0,4);
-      cRows.push([f,cs.cajero,cs.efectivo,cs.tarjeta,cs.payway,cs.fiserv,cs.negro,cs.total>0?+(cs.negro/cs.total*100).toFixed(1):0,cs.total,cs.gastos,cs.tickets]);
+      cRows.push([f,cs.cajero,cs.efectivo,cs.tarjeta,cs.payway,cs.fiserv,cs.transf,cs.negro,cs.total>0?+(cs.negro/cs.total*100).toFixed(1):0,cs.total,cs.gastos,cs.tickets]);
     });
     const ws=XLSX.utils.aoa_to_sheet(cRows);
     ws['!cols']=[{wch:12},{wch:14},{wch:14},{wch:14},{wch:14},{wch:14},{wch:12},{wch:10},{wch:14},{wch:12},{wch:10}];
@@ -6414,7 +6435,7 @@ function flujoVentaMesReal(m){
   let dias = 0, tot = 0;
   for(const [d, x] of Object.entries(state.dias||{})){
     if(d.slice(0,7)!==m) continue;
-    let v = 0; (x.cajas||[]).forEach(c=>{ v += n(c.efectivo) + n(c.ajusteEfectivo) + n(c.tarjetas); });
+    let v = 0; (x.cajas||[]).forEach(c=>{ v += n(c.efectivo) + n(c.ajusteEfectivo) + n(c.tarjetas) + n(c.transferencia); });
     if(v > 0){ dias++; tot += v; }
   }
   return dias >= Math.min(25, fDiasMes(m+'-01') - 3) ? tot : 0;
@@ -6536,7 +6557,7 @@ function flujoCalc(escId, op){
   // tickets ni efectivo): cuentan como plata que entró ese día, pero no van al
   // promedio, porque no se repiten todas las semanas.
   const esEspecial = c=>{
-    const ef = n(c.efectivo) + n(c.ajusteEfectivo), v = ef + n(c.tarjetas);
+    const ef = n(c.efectivo) + n(c.ajusteEfectivo), v = ef + n(c.tarjetas) + n(c.transferencia);
     return v >= 1000000 && n(c.tickets) <= 3 && ef <= v * 0.2;
   };
   // Los "SUELDOS" de caja son el efectivo que se deposita para pagarlos por
@@ -6546,9 +6567,9 @@ function flujoCalc(escId, op){
     let ef = 0, tj = 0, g = 0, efE = 0, tjE = 0;
     (x.cajas||[]).forEach(c=>{
       if(esEspecial(c)){
-        efE += n(c.efectivo) + n(c.ajusteEfectivo); tjE += n(c.tarjetas);
-        if(d >= desde && d < hoy) especiales.push({d, cajero:c.cajero||'', monto:n(c.efectivo) + n(c.ajusteEfectivo) + n(c.tarjetas)});
-      } else { ef += n(c.efectivo) + n(c.ajusteEfectivo); tj += n(c.tarjetas); }
+        efE += n(c.efectivo) + n(c.ajusteEfectivo); tjE += n(c.tarjetas) + n(c.transferencia);
+        if(d >= desde && d < hoy) especiales.push({d, cajero:c.cajero||'', monto:n(c.efectivo) + n(c.ajusteEfectivo) + n(c.tarjetas) + n(c.transferencia)});
+      } else { ef += n(c.efectivo) + n(c.ajusteEfectivo); tj += n(c.tarjetas) + n(c.transferencia); }
       (c.gastos||[]).forEach(gg=>{ if(/DEPOSITO/i.test(gg.concepto||'') || (sueldosFijos && /^\s*sueldos?\s*$/i.test(gg.concepto||''))) return; g += n(gg.monto); });
     });
     if(ef + tj + efE + tjE > 0){
@@ -6943,7 +6964,7 @@ function renderFlujo(){
     <div style="overflow:auto;max-height:420px;"><table><thead><tr><th>Mes</th><th class="num">Contador</th><th class="num">Carga Diaria</th><th class="num">Contra el año anterior</th></tr></thead><tbody>
     ${mesesHist.slice().reverse().map(m=>{
       const h = +(F.historia||{})[m] || 0, real = flujoVentaMesReal(m), ant = flujoVentaMesReal(fMesMas(m, -12));
-      const cd = (()=>{ let t = 0; Object.entries(state.dias||{}).forEach(([d, x])=>{ if(d.slice(0,7)===m) (x.cajas||[]).forEach(c=>{ t += n(c.efectivo) + n(c.ajusteEfectivo) + n(c.tarjetas); }); }); return t; })();
+      const cd = (()=>{ let t = 0; Object.entries(state.dias||{}).forEach(([d, x])=>{ if(d.slice(0,7)===m) (x.cajas||[]).forEach(c=>{ t += n(c.efectivo) + n(c.ajusteEfectivo) + n(c.tarjetas) + n(c.transferencia); }); }); return t; })();
       return `<tr><td style="font-family:var(--sans);">${fMes(m+'-01')}</td><td class="num">${inpt('money', h || '', `flujoSetHist('${m}', this.value)`, 'placeholder="—"')}</td><td class="num" style="white-space:nowrap;">${cd ? pesos2(cd) : '—'}</td><td class="num" style="white-space:nowrap;">${real && ant ? (real >= ant ? '+' : '−') + pctTxt(Math.abs(real/ant - 1)) : '—'}</td></tr>`;
     }).join('')}
     </tbody></table></div>`;
