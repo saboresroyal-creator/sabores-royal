@@ -4600,7 +4600,17 @@ function informarPagoWhatsApp() {
   const texto = document.getElementById('infPagoTexto').value;
   const tel = telWhatsApp(document.getElementById('infPagoTel').value);
   if(!tel) { alert('Elegí o cargá el WhatsApp del vendedor.'); return; }
-  window.open('https://wa.me/' + tel + '?text=' + encodeURIComponent(texto), '_blank');
+  const url = 'https://wa.me/' + tel + '?text=' + encodeURIComponent(texto);
+  // Siempre en la misma pestaña "whatsapp" (no una nueva por cada envío, que
+  // termina en el aviso "WhatsApp está abierto en otra ventana").
+  const w = window.open(url, 'whatsapp');
+  if(!w) {
+    // El navegador bloqueó la ventana: copia el texto y abre WhatsApp en esta misma pestaña.
+    try { navigator.clipboard && navigator.clipboard.writeText(texto); } catch(e) {}
+    marcarInformado();
+    if(confirm('El navegador bloqueó la ventana de WhatsApp (mirá el ícono de ventana bloqueada arriba a la derecha y elegí "Permitir siempre").\n\nEl texto ya quedó copiado. ¿Abro WhatsApp en esta misma pestaña?')) location.href = url;
+    return;
+  }
   marcarInformado();
 }
 function informarPagoCopiar() {
