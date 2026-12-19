@@ -685,6 +685,9 @@ tr:hover td { background:var(--surface2); }
   </div>
 
   <div id="chequesVistaCheques">
+  <!-- Resumen (arriba de todo) -->
+  <div class="grid4 mb16" id="chequesResumen"></div>
+
   <!-- Resumen del banco: cruza los cheques que debitó el banco con los cargados -->
   <div class="card mb16" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
     <div>
@@ -707,9 +710,6 @@ tr:hover td { background:var(--surface2); }
     <div id="chequesCalGrid" class="cal-grid"></div>
     <div id="chequesCalQuickAdd"></div>
   </div>
-
-  <!-- Resumen -->
-  <div class="grid4 mb16" id="chequesResumen"></div>
 
   <!-- Formulario -->
   <div class="card mb16">
@@ -3698,7 +3698,24 @@ function renderChequesResumen() {
     <div class="stat"><div class="stat-label">Rechazados</div><div class="stat-value" style="color:${rechazados?'var(--red)':'var(--text)'}">${rechazados}</div></div>
     <div class="stat"><div class="stat-label">Vencidos (no sirven)</div><div class="stat-value" style="color:${vencidos?'var(--red)':'var(--text)'}">${vencidos}</div></div>
     <div class="stat"><div class="stat-label">Cobrados</div><div class="stat-value green">${cobrados}</div></div>
+    ${chequesPorMesHtml(pendientes)}
   `;
+}
+
+// Pendientes agrupados por mes de pago: "Diciembre 2026: 12 cheques por $X".
+function chequesPorMesHtml(pendientes) {
+  if(!pendientes.length) return '';
+  const MESES = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
+  const por = {};
+  pendientes.forEach(c=>{ const m = (c.fechaPago||'').slice(0,7) || 'sin fecha'; (por[m] ||= {n:0, t:0}); por[m].n++; por[m].t += c.monto; });
+  const hoyM = todayStr().slice(0,7);
+  const filas = Object.keys(por).sort().map(m=>{
+    const nom = m==='sin fecha' ? 'Sin fecha' : MESES[+m.slice(5,7)-1] + ' ' + m.slice(0,4);
+    const col = m < hoyM ? 'var(--red)' : m===hoyM ? 'var(--yellow)' : 'var(--text)';
+    return `<tr><td style="padding:2px 6px;color:${col};">${nom}${m < hoyM ? ' (atrasados)' : ''}</td><td style="padding:2px 6px;text-align:right;color:var(--muted);">${por[m].n} cheque(s)</td><td style="padding:2px 6px;text-align:right;font-family:var(--mono);color:var(--gold);">${pesos(por[m].t)}</td></tr>`;
+  }).join('');
+  return `<div class="stat" style="grid-column:span 2;text-align:left;"><div class="stat-label" style="text-align:center;">Pendientes por mes</div>
+    <div style="max-height:150px;overflow:auto;margin-top:6px;"><table style="width:100%;font-size:12px;border-collapse:collapse;"><tbody>${filas}</tbody></table></div></div>`;
 }
 
 // ── DEUDA EN CHEQUES POR PROVEEDOR ──
