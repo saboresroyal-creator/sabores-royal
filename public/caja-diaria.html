@@ -4395,6 +4395,7 @@ function pagarSolo(id) {
   if(sel) sel.focus();
 }
 function limpiarSeleccionDeuda() {
+  if(leerMediosPago().some(m=>m.detalle) && !confirm('¿Cancelar este pago? Se borra lo que cargaste (medios de pago y detalle de los cheques).')) return;
   deudaSeleccion.clear();
   renderDeuda();
 }
@@ -4709,12 +4710,14 @@ function agregarMedioPago() {
   filas.forEach(r=>{ r.dataset.tocado='1'; });
   filas[filas.length-1].querySelector('.mp-forma').focus();
   actualizarAsignadoPago();
+  guardarBorradorPago();
 }
 function quitarMedioPago(btn) {
   const cont = document.getElementById('deudaPagoMedios');
   if(cont.querySelectorAll('[data-medio]').length<=1) { btn.closest('[data-medio]').querySelector('.mp-monto').value = totalPagoSeleccion(); actualizarAsignadoPago(); return; }
   btn.closest('[data-medio]').remove();
   actualizarAsignadoPago();
+  guardarBorradorPago();
 }
 function actualizarAsignadoPago() {
   const el = document.getElementById('deudaPagoAsignado');
@@ -4731,11 +4734,48 @@ function limpiarMediosPago() {
   document.getElementById('deudaPagoMedios').innerHTML = '';
 }
 
+// Borrador del pago en curso (comprobantes elegidos, fecha y medios con el
+// detalle de los cheques): se guarda en este navegador mientras se escribe,
+// para no perderlo si la página se recarga o se va a otra pestaña.
+const PAGO_BORRADOR_KEY = 'cajaPagoBorrador';
+let pagoBorradorRevisado = false;
+function guardarBorradorPago() {
+  try {
+    if(!pagoBorradorRevisado) return; // todavía no se intentó recuperar: no pisarlo
+    if(!deudaSeleccion.size) { localStorage.removeItem(PAGO_BORRADOR_KEY); return; }
+    const filas = [...document.querySelectorAll('#deudaPagoMedios [data-medio]')].map(r=>({
+      forma: r.querySelector('.mp-forma').value, monto: r.querySelector('.mp-monto').value,
+      detalle: r.querySelector('.mp-detalle').value, tocado: r.dataset.tocado==='1'}));
+    localStorage.setItem(PAGO_BORRADOR_KEY, JSON.stringify({sel:[...deudaSeleccion], fecha: document.getElementById('deudaPagoFecha').value, filas, t: Date.now()}));
+  } catch(e) {}
+}
+function restaurarBorradorPago() {
+  if(!(state.facturas||[]).length) return false; // los datos todavía no cargaron
+  pagoBorradorRevisado = true;
+  let b; try { b = JSON.parse(localStorage.getItem(PAGO_BORRADOR_KEY)||'null'); } catch(e) {}
+  if(!b || !Array.isArray(b.sel)) return false;
+  const ids = b.sel.filter(id=>state.facturas.some(f=>f.id===id && f.estado!=='pagada'));
+  if(!ids.length) { localStorage.removeItem(PAGO_BORRADOR_KEY); return false; }
+  deudaSeleccion = new Set(ids);
+  const cont = document.getElementById('deudaPagoMedios');
+  cont.innerHTML = (b.filas||[]).map(()=>filaMedioHtml('')).join('');
+  [...cont.querySelectorAll('[data-medio]')].forEach((r,i)=>{ const x = b.filas[i];
+    r.querySelector('.mp-forma').value = x.forma||''; r.querySelector('.mp-monto').value = x.monto||''; r.querySelector('.mp-detalle').value = x.detalle||'';
+    if(x.tocado) r.dataset.tocado = '1'; });
+  if(b.fecha) document.getElementById('deudaPagoFecha').value = b.fecha;
+  return true;
+}
 function renderDeudaPagoPanel() {
   const panel = document.getElementById('deudaPagoPanel');
   if(!panel) return;
+  if(!pagoBorradorRevisado) { if(deudaSeleccion.size) pagoBorradorRevisado = true; else restaurarBorradorPago(); }
+  if(!panel.dataset.borradorOk) {
+    panel.dataset.borradorOk = '1';
+    panel.addEventListener('input', guardarBorradorPago);
+    panel.addEventListener('change', guardarBorradorPago);
+  }
   const items = state.facturas.filter(f=>deudaSeleccion.has(f.id));
-  if(!items.length) { panel.style.display = 'none'; limpiarMediosPago(); return; }
+  if(!items.length) { panel.style.display = 'none'; limpiarMediosPago(); guardarBorradorPago(); return; }
   panel.style.display = 'block';
   const total = sumaNeta(items);
   // Primera vez: una fila con el total. Si hay una sola fila sin tocar, sigue al total.
@@ -4756,6 +4796,7 @@ function renderDeudaPagoPanel() {
   const ncLibres = state.facturas.filter(f=>esNC(f) && f.estado!=='pagada' && !deudaSeleccion.has(f.id) && provKey(f.proveedor)===provKey(items[0].proveedor));
   if(ncLibres.length) document.getElementById('deudaPagoDetalleSel').innerHTML +=
     `<br><span style="color:var(--green);">💡 ${escHtml(items[0].proveedor)} tiene ${ncLibres.length} crédito(s) a favor sin aplicar (notas de crédito o saldo a cuenta) por ${pesos2(ncLibres.reduce((s,f)=>s+f.monto,0))}: tildá "Juntar" en ella para descontarla.</span>`;
+  guardarBorradorPago();
 }
 
 function removeFactura(id) {
