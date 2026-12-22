@@ -4613,22 +4613,19 @@ function marcarInformado() {
   grupoDePago(f).forEach(x=>{ x.pagoInformado = todayStr(); if(tel) x.pagoInformadoTel = tel; });
   save(); renderDeuda();
 }
-function informarPagoWhatsApp() {
+// Abre la app de WhatsApp de la compu/celular con el mensaje listo (whatsapp://).
+// En la app instalada "Caja Diaria" la web de WhatsApp se quedaba cargando.
+function informarPagoWhatsApp(web) {
   const texto = document.getElementById('infPagoTexto').value;
   const tel = telWhatsApp(document.getElementById('infPagoTel').value);
   if(!tel) { alert('Elegí o cargá el WhatsApp del vendedor.'); return; }
-  const url = 'https://wa.me/' + tel + '?text=' + encodeURIComponent(texto);
-  // Siempre en la misma pestaña "whatsapp" (no una nueva por cada envío, que
-  // termina en el aviso "WhatsApp está abierto en otra ventana").
-  const w = window.open(url, 'whatsapp');
-  if(!w) {
-    // El navegador bloqueó la ventana: copia el texto y abre WhatsApp en esta misma pestaña.
-    try { navigator.clipboard && navigator.clipboard.writeText(texto); } catch(e) {}
-    marcarInformado();
-    if(confirm('El navegador bloqueó la ventana de WhatsApp (mirá el ícono de ventana bloqueada arriba a la derecha y elegí "Permitir siempre").\n\nEl texto ya quedó copiado. ¿Abro WhatsApp en esta misma pestaña?')) location.href = url;
+  marcarInformado();
+  if(web) {
+    const url = 'https://web.whatsapp.com/send?phone=' + tel + '&text=' + encodeURIComponent(texto);
+    if(!window.open(url, '_blank')) location.href = url;
     return;
   }
-  marcarInformado();
+  location.href = 'whatsapp://send?phone=' + tel + '&text=' + encodeURIComponent(texto);
 }
 function informarPagoCopiar() {
   const ta = document.getElementById('infPagoTexto');
@@ -4914,7 +4911,8 @@ function ctaCteMovimientos(key) {
     const monto = totalPagadoGrupo(g);
     if(monto<=0) return;
     const p = principalDePago(g), ms = mediosDePago(g);
-    movs.push({fecha: p.fechaPagada || p.fechaIngreso, orden: 2, debe: 0, haber: monto,
+    movs.push({fecha: p.fechaPagada || p.fechaIngreso, orden: 2, debe: 0, haber: monto, pagoDe: p.id,
+      informado: g.some(f=>f.pagoInformado),
       concepto: 'Pago' + (ms.length ? ' · ' + ms.map(m=>FORMAS_PAGO[m.forma]||m.forma).join(' + ') : '') + (g.length>1 ? ` (${g.length} comprob.)` : '')});
   });
   movs.sort((a,b)=>(a.fecha||'').localeCompare(b.fecha||'') || a.orden-b.orden);
@@ -4964,7 +4962,7 @@ function renderCtaCte() {
             <td class="num">${m.debe ? pesos2(m.debe) : ''}</td>
             <td class="num" style="color:var(--green);">${m.haber ? pesos2(m.haber) : ''}</td>
             <td class="num yellow" style="font-weight:600;">${pesos2(m.saldo)}</td>
-            <td class="num">${m.hist ? `<button class="btn btn-ghost btn-sm" title="Borrar este renglón de la planilla" onclick="borrarCtaCteHist(${m.hist})">🗑</button>` : ''}</td>
+            <td class="num" style="white-space:nowrap;">${m.hist ? `<button class="btn btn-ghost btn-sm" title="Borrar este renglón de la planilla" onclick="borrarCtaCteHist(${m.hist})">🗑</button>` : ''}${m.pagoDe ? `<button class="btn btn-ghost btn-sm" title="Ver el detalle del pago (el mismo que se manda por WhatsApp)" onclick="informarPago(${JSON.stringify(m.pagoDe).replace(/"/g,'&quot;')})">🧾 Detalle</button>${m.informado ? ' <span title="Ya se le informó al proveedor" style="color:var(--green);font-size:11px;">✓ informado</span>' : ''}` : ''}</td>
           </tr>`).join('')}</tbody>
         </table>
       </div>` : `<div style="color:var(--muted);font-size:13px;padding:12px 0;">Todavía no hay movimientos de ${escHtml(nombre)}.</div>`}
@@ -7400,6 +7398,7 @@ init();
     </div>
     <div class="modal-actions" style="flex-wrap:wrap;">
       <button class="btn btn-green" onclick="informarPagoWhatsApp()">💬 WhatsApp</button>
+      <button class="btn btn-ghost" onclick="informarPagoWhatsApp(true)" title="Si no tenés la app de WhatsApp instalada">🌐 WhatsApp Web</button>
       <button class="btn btn-ghost" onclick="informarPagoCopiar()">📋 Copiar</button>
       <button class="btn btn-ghost" onclick="informarPagoImprimir()">🖨 PDF / Imprimir</button>
     </div>
