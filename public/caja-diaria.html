@@ -922,7 +922,7 @@ tr:hover td { background:var(--surface2); }
 
   <!-- Buscador -->
   <div style="margin-bottom:12px;">
-    <input type="search" id="deudaBuscar" placeholder="🔍 Buscar por proveedor o N° de comprobante..." oninput="setDeudaBusqueda(this.value)" style="width:100%;background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:10px 12px;font-size:13px;font-family:var(--mono);">
+    <input type="search" id="deudaBuscar" name="deuda-buscar-sr" autocomplete="off" data-lpignore="true" data-1p-ignore placeholder="🔍 Buscar por proveedor o N° de comprobante..." oninput="setDeudaBusqueda(this.value)" style="width:100%;background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:10px 12px;font-size:13px;font-family:var(--mono);">
   </div>
 
   <!-- Filtros -->
@@ -1240,7 +1240,7 @@ function promptCajaPin(mensaje){
       <div style="color:#fff;font-size:19px;font-weight:700;">🔒 Caja Diaria</div>
       <div style="color:rgba(255,255,255,.6);font-size:13px;text-align:center;max-width:260px;">Ingresá tu PIN para entrar</div>
       ${mensaje ? `<div style="color:#e5566d;font-size:12.5px;font-weight:700;text-align:center;max-width:280px;">${escHtml(mensaje)}</div>` : ''}
-      <input id="cajaPinInput" type="password" inputmode="numeric" autocomplete="off" maxlength="12" style="width:200px;padding:14px;border-radius:12px;border:1px solid rgba(255,255,255,.2);background:rgba(255,255,255,.08);color:#fff;font-size:22px;text-align:center;letter-spacing:6px;">
+      <input id="cajaPinInput" type="password" inputmode="numeric" autocomplete="new-password" maxlength="12" style="width:200px;padding:14px;border-radius:12px;border:1px solid rgba(255,255,255,.2);background:rgba(255,255,255,.08);color:#fff;font-size:22px;text-align:center;letter-spacing:6px;">
       <button id="cajaPinBtn" style="padding:12px 34px;border-radius:12px;border:none;background:#c5a028;color:#0f1c45;font-weight:700;font-size:14px;cursor:pointer;">Entrar</button>
     `;
     document.body.appendChild(overlay);
@@ -1329,9 +1329,9 @@ function cajaModal(html, cerrable){
 function cajaFormPin(titulo, texto, cerrable){
   return new Promise(resolve=>{
     const m = cajaModal(`<h2>${titulo}</h2><p class="hint">${texto}</p>
-      <label>PIN actual</label><input type="password" inputmode="numeric" maxlength="12" class="pinActual" style="margin-bottom:10px;">
-      <label>PIN nuevo (6 a 12 números)</label><input type="password" inputmode="numeric" maxlength="12" class="pinNuevo" style="margin-bottom:10px;">
-      <label>Repetí el PIN nuevo</label><input type="password" inputmode="numeric" maxlength="12" class="pinNuevo2">
+      <label>PIN actual</label><input type="password" inputmode="numeric" autocomplete="new-password" maxlength="12" class="pinActual" style="margin-bottom:10px;">
+      <label>PIN nuevo (6 a 12 números)</label><input type="password" inputmode="numeric" autocomplete="new-password" maxlength="12" class="pinNuevo" style="margin-bottom:10px;">
+      <label>Repetí el PIN nuevo</label><input type="password" inputmode="numeric" autocomplete="new-password" maxlength="12" class="pinNuevo2">
       <div class="pinErr" style="color:var(--red);font-size:12px;margin-top:10px;min-height:16px;"></div>
       <div class="modal-actions">${cerrable ? '<button class="btn btn-ghost pinCancel">Cancelar</button>' : ''}<button class="btn btn-green pinOk">Guardar</button></div>`, cerrable);
     const q = s=>m.querySelector(s), err = q('.pinErr');
@@ -1393,7 +1393,7 @@ function usuarioEditar(id){
   const m = cajaModal(`<h2>${nuevo ? '+ Nuevo usuario' : 'Editar ' + escHtml(u.nombre)}</h2>
     <p class="hint">${nuevo ? 'Elegí el PIN y pasáselo en persona. Puede cambiarlo después tocando su nombre arriba.' : 'Dejá el PIN vacío para no cambiarlo.'}</p>
     <label>Nombre</label><input type="text" class="uNombre" value="${escHtml(u.nombre)}" style="margin-bottom:10px;">
-    <label>PIN ${nuevo ? '(6 a 12 números)' : 'nuevo (opcional)'}</label><input type="password" inputmode="numeric" maxlength="12" class="uPin" style="margin-bottom:10px;">
+    <label>PIN ${nuevo ? '(6 a 12 números)' : 'nuevo (opcional)'}</label><input type="password" inputmode="numeric" autocomplete="new-password" maxlength="12" class="uPin" style="margin-bottom:10px;">
     <label>Rol</label><select class="uRol" style="margin-bottom:10px;"><option value="usuario" ${u.rol!=='dueno'?'selected':''}>Usuario: ve y carga todo</option><option value="dueno" ${u.rol==='dueno'?'selected':''}>Dueño: además maneja usuarios</option></select>
     ${nuevo ? '' : `<label style="display:flex;align-items:center;gap:8px;text-transform:none;"><input type="checkbox" class="uActivo" style="width:auto;" ${u.activo?'checked':''}> Activo (destildá para dar de baja)</label>`}
     <div class="uErr" style="color:var(--red);font-size:12px;margin-top:10px;min-height:16px;"></div>
@@ -4823,6 +4823,11 @@ function coincideBusquedaDeuda(f, q) {
   const m = leerMonto(q);
   return m >= 100 && Math.abs(r2(f.monto) - r2(m)) < 0.01;
 }
+// El navegador a veces autocompleta el buscador con el mail guardado del login: se limpia solo.
+window.addEventListener('load', ()=>[800, 2500].forEach(ms=>setTimeout(()=>{
+  const el = document.getElementById('deudaBuscar');
+  if(el && el.value.includes('@')) { el.value = ''; setDeudaBusqueda(''); }
+}, ms)));
 function setDeudaBusqueda(val) {
   deudaBusqueda = (val||'').trim().toLowerCase();
   renderDeuda();
