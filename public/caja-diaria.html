@@ -626,7 +626,7 @@ tr:hover td { background:var(--surface2); }
     <div class="grid3" style="align-items:end;">
       <div>
         <label>Concepto</label>
-        <input type="text" id="buscarConcepto" placeholder="Ej: limpieza, luz..." oninput="renderBusquedaGastos()">
+        <input type="text" id="buscarConcepto" placeholder="Ej: nafta, Matías, Divela..." oninput="renderBusquedaGastos()" autocomplete="off">
       </div>
       <div>
         <label>Desde</label>
@@ -6286,7 +6286,9 @@ function updateConceptosDatalist() {
 // BÚSQUEDA DE GASTOS
 // ============================================================
 function renderBusquedaGastos() {
-  const q = (document.getElementById('buscarConcepto').value||'').toLowerCase().trim();
+  // Sin importar mayúsculas ni acentos ("matias" encuentra "Matías"), y cada palabra en cualquier orden.
+  const sinAcento = t => String(t||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');
+  const palabras = sinAcento(document.getElementById('buscarConcepto').value).split(/\s+/).filter(Boolean);
   const desde = document.getElementById('buscarDesde').value;
   const hasta = document.getElementById('buscarHasta').value;
   const nombres = ['Caja 1','Caja 2','Caja Central (salidas)','Caja 3','Caja 4'];
@@ -6298,7 +6300,7 @@ function renderBusquedaGastos() {
     (day.cajas||[]).forEach((c,ci)=>{
       (c.gastos||[]).forEach(g=>{
         if(!g.concepto && !g.monto) return;
-        if(q && !(g.concepto||'').toLowerCase().includes(q)) return;
+        if(palabras.length) { const c = sinAcento(g.concepto); if(!palabras.every(p=>c.includes(p))) return; }
         resultados.push({ fecha, caja: nombres[ci]||`Caja ${ci+1}`, cajero: c.cajero||'—', concepto: g.concepto||'—', monto: parseFloat(g.monto)||0 });
       });
     });
