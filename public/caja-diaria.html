@@ -4866,7 +4866,7 @@ function renderDeudaResumen() {
     <div class="stat"><div class="stat-label">Vencidas sin pagar</div><div class="stat-value" style="color:${vencidas.length?'var(--red)':'var(--text)'}">${pesos2(suma(vencidas))}</div><div style="font-size:11px;color:var(--muted);margin-top:4px">${vencidas.length} factura(s)</div></div>
     <div class="stat"><div class="stat-label">Vencen en ${DEUDA_ALERTA_DIAS} días</div><div class="stat-value" style="color:${proximas.length?'var(--yellow)':'var(--text)'}">${pesos2(suma(proximas))}</div><div style="font-size:11px;color:var(--muted);margin-top:4px">${proximas.length} factura(s)</div></div>
     <div class="stat"><div class="stat-label">Pagado este mes</div><div class="stat-value green">${pesos2(pagadoMes)}</div><div style="font-size:11px;color:var(--muted);margin-top:4px">${pagadasMes.filter(f=>!esNC(f)).length} comprobante(s)${aCuentaMes.length?` · ${aCuentaMes.length} pago(s) a cuenta`:''}${porForma?'<br>'+porForma:''}</div></div>
-    ${deudaPorMesHtml(pendientes)}
+    ${(()=>{ try { return deudaPorMesHtml(pendientes); } catch(e) { console.error('deudaPorMes', e); return ''; } })()}
   `;
 }
 
@@ -4876,7 +4876,7 @@ function deudaPorMesHtml(pendientes) {
   if(!pendientes.length) return '';
   const MESES = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
   const por = {};
-  pendientes.filter(f=>!esNC(f)).forEach(f=>{ const m = (f.fechaVence||'').slice(0,7) || 'sin fecha'; (por[m] ||= {n:0, t:0}); por[m].n++; por[m].t += f.monto; });
+  pendientes.filter(f=>!esNC(f)).forEach(f=>{ const v = String(f.fechaVence||''); const m = /^\d{4}-\d{2}/.test(v) ? v.slice(0,7) : 'sin fecha'; if(!por[m]) por[m] = {n:0, t:0}; por[m].n++; por[m].t += (+f.monto||0); });
   const hoyM = todayStr().slice(0,7);
   let filas = Object.keys(por).sort().map(m=>{
     const nom = m==='sin fecha' ? 'Sin vencimiento' : MESES[+m.slice(5,7)-1] + ' ' + m.slice(0,4);
@@ -4884,7 +4884,7 @@ function deudaPorMesHtml(pendientes) {
     return `<tr><td style="padding:2px 6px;color:${col};">${nom}${m < hoyM ? ' (vencidas)' : ''}</td><td style="padding:2px 6px;text-align:right;color:var(--muted);">${por[m].n} factura(s)</td><td style="padding:2px 6px;text-align:right;font-family:var(--mono);color:var(--gold);">${pesos2(por[m].t)}</td></tr>`;
   }).join('');
   const nc = pendientes.filter(esNC);
-  if(nc.length) filas += `<tr><td style="padding:2px 6px;color:var(--green);">NC / saldos a favor</td><td style="padding:2px 6px;text-align:right;color:var(--muted);">${nc.length}</td><td style="padding:2px 6px;text-align:right;font-family:var(--mono);color:var(--green);">${pesos2(-nc.reduce((s,f)=>s+f.monto,0))}</td></tr>`;
+  if(nc.length) filas += `<tr><td style="padding:2px 6px;color:var(--green);">NC / saldos a favor</td><td style="padding:2px 6px;text-align:right;color:var(--muted);">${nc.length}</td><td style="padding:2px 6px;text-align:right;font-family:var(--mono);color:var(--green);">${pesos2(-nc.reduce((s,f)=>s+(+f.monto||0),0))}</td></tr>`;
   return `<div class="stat" style="grid-column:span 2;text-align:left;"><div class="stat-label" style="text-align:center;">A pagar por mes de vencimiento</div>
     <div style="max-height:150px;overflow:auto;margin-top:6px;"><table style="width:100%;font-size:12px;border-collapse:collapse;"><tbody>${filas}</tbody></table></div></div>`;
 }
