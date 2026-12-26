@@ -1930,10 +1930,17 @@ async function apiSyncVouchers(){
       const known = new Set(state.voucherKnownIds||[]);
       const doubtful = new Set(state.voucherDoubtful||[]);
       const toUpload = [];
+      // Si su número es más alto que el último de ese tipo en el servidor, es
+      // nuevo de este dispositivo (nunca estuvo allá, no pudo borrarse en otro):
+      // se sube solo en vez de preguntar.
+      const maxNum = {};
+      rows.forEach(r=>{ maxNum[r.type] = Math.max(maxNum[r.type]||0, r.number||0); });
+      const esNuevo = v => (v.number||0) > (maxNum[v.type]||0);
       state.vouchers = state.vouchers.filter(v=>{
         if(serverIds.has(v.id)) return true;
         if(known.has(v.id)){ changed = true; return false; }   // se borró en otro dispositivo
-        if(firstRun) doubtful.add(v.id);                         // de antes de esta versión: decide el usuario
+        if(esNuevo(v)){ doubtful.delete(v.id); toUpload.push(v); } // nuevo de acá: se sube solo
+        else if(firstRun) doubtful.add(v.id);                    // de antes de esta versión: decide el usuario
         else if(!doubtful.has(v.id)) toUpload.push(v);           // se hizo acá y no se pudo subir
         return true;
       });
@@ -16680,8 +16687,10 @@ function setSignSearch(v){
 function renderSignSearchResults(){
   const q = normText(state.signSearch||'').trim();
   if(q.length < 2) return '';
-  const match = p=>normText(p.name).includes(q) || (p.barcode||'').includes(q);
-  const res = state.products.filter(match).concat(signExtraPool().filter(match)).slice(0,12);
+  // Todas las palabras, en cualquier orden ("bonafide pan dulce" = "Pan Dulce Bonafide")
+  const words = q.split(/\s+/).filter(Boolean);
+  const match = p=>{ const n = normText(p.name); return words.every(w=>n.includes(w)) || (p.barcode||'').includes(q); };
+  const res = state.products.filter(match).slice(0,12).concat(signExtraPool().filter(match).slice(0,12));
   if(!res.length) return `<p style="padding:6px 16px; font-size:12.5px; color:rgba(255,255,255,0.5);">No encontré productos con "${escapeHtml(state.signSearch)}". <button style="color:var(--gold2); font-weight:700; font-size:12.5px;" onclick="addManualSign()">Cargarlo a mano</button></p>`;
   return res.map(p=>{
     const info = signPriceInfo(p, state.signPriceMode);
