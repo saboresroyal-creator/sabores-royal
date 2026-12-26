@@ -16126,6 +16126,24 @@ async function voucherPDFBlob(){
   }
   return pdf.output("blob");
 }
+// En la compu el PDF se DESCARGA como archivo (abrirlo en una pestaña desde la
+// app lo bloquea Chrome: "Este contenido está bloqueado"). En iPhone/iPad, que
+// no descarga bien, se sigue abriendo en la pestaña para compartirlo.
+function esIOSPdf(){ return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1); }
+function entregarPdf(win, blob, nombre){
+  const url = URL.createObjectURL(blob);
+  if(esIOSPdf()){
+    if(win && !win.closed) win.location.href = url; else window.location.href = url;
+    toast("PDF listo — usá el botón compartir para guardarlo", "ok");
+    return;
+  }
+  if(win && !win.closed) win.close();
+  const a = document.createElement("a");
+  a.href = url; a.download = nombre;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url), 60000);
+  toast("PDF descargado: abrilo desde Descargas para verlo o imprimirlo", "ok");
+}
 async function downloadVoucherPDF(voucherId){
   const voucher = state.vouchers.find(v=>v.id===voucherId);
   if(!voucher) return;
@@ -16137,19 +16155,12 @@ async function downloadVoucherPDF(voucherId){
   // Safari (especially iOS) only allows window.open() to succeed when it's directly
   // tied to a user gesture — any await before calling it breaks that link and the
   // popup gets silently blocked, which is why the button looked like it "did nothing".
-  const win = window.open("", "_blank");
+  const win = esIOSPdf() ? window.open("", "_blank") : null;
   if(win){ win.document.write("<title>Generando PDF…</title><body style='font-family:sans-serif; padding:24px; color:#444;'>Generando el comprobante, un momento…</body>"); }
 
   try{
     const blob = await voucherTextPDF(voucher);
-    const blobUrl = URL.createObjectURL(blob);
-    if(win && !win.closed){
-      win.location.href = blobUrl;
-    }else{
-      // Popup was blocked or closed by the user: fall back to navigating this tab
-      window.location.href = blobUrl;
-    }
-    toast("PDF listo — usá el botón compartir para guardarlo", "ok");
+    entregarPdf(win, blob, voucherFileName(voucher));
   }catch(err){
     console.error(err);
     if(win && !win.closed) win.close();
@@ -18092,7 +18103,7 @@ async function downloadPriceListPDF(){
   const btn = document.getElementById("btn-download-pricelist-pdf");
   const originalLabel = btn ? btn.innerHTML : null;
   if(btn){ btn.innerHTML = `<span class="spin">${ic('sparkle')}</span> Generando...`; btn.disabled = true; }
-  const win = window.open("", "_blank");
+  const win = esIOSPdf() ? window.open("", "_blank") : null;
   if(win){ win.document.write("<title>Generando PDF…</title><body style='font-family:sans-serif; padding:24px; color:#444;'>Generando la lista de precios, un momento…</body>"); }
   try{
     const [html2canvasMod, jsPDFMod] = await Promise.all([
@@ -18117,9 +18128,7 @@ async function downloadPriceListPDF(){
     const imgHeight = (canvas.height * usableWidth) / canvas.width;
     pdf.addImage(imgData, "PNG", margin, margin, usableWidth, imgHeight);
     const blob = pdf.output("blob");
-    const blobUrl = URL.createObjectURL(blob);
-    if(win && !win.closed){ win.location.href = blobUrl; } else { window.location.href = blobUrl; }
-    toast("PDF listo — usá el botón compartir para guardarlo", "ok");
+    entregarPdf(win, blob, "Lista-de-precios.pdf");
   }catch(err){
     console.error(err);
     if(win && !win.closed) win.close();
