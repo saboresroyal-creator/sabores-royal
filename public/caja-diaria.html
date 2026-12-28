@@ -261,6 +261,8 @@ select option { background: var(--surface2); }
   margin-bottom:8px;
 }
 .gasto-row .btn-sm { white-space:nowrap; }
+.vesp-row { display:grid; grid-template-columns: 1.3fr 140px 150px 1fr auto; gap:8px; align-items:center; margin-bottom:8px; }
+@media (max-width: 700px) { .vesp-row { grid-template-columns: 1fr 1fr; } .vesp-row .vesp-nota { grid-column: 1 / -1; } }
 
 /* ── TABLA ── */
 table { width:100%; border-collapse:collapse; }
@@ -411,6 +413,7 @@ tr:hover td { background:var(--surface2); }
 </head>
 <body>
 <datalist id="conceptosGastos"></datalist>
+<datalist id="clientesVentaEsp"></datalist>
 <datalist id="chequesProveedoresList"></datalist>
 
 <!-- HEADER -->
@@ -507,6 +510,12 @@ tr:hover td { background:var(--surface2); }
       <div class="res-label">Tickets</div>
       <div class="res-val" id="resTickets">0</div>
     </div>
+    <div class="res-sep" id="resEspSep" style="display:none;"></div>
+    <div class="res-item" id="resEspWrap" style="display:none;">
+      <div class="res-label">Ventas especiales</div>
+      <div class="res-val" style="color:var(--gold)" id="resEsp">$0</div>
+      <div style="font-size:10px;color:var(--muted);margin-top:2px;">incluidas en el total</div>
+    </div>
   </div>
 
   <!-- CAJAS PRINCIPALES (1 y 2) -->
@@ -520,6 +529,17 @@ tr:hover td { background:var(--surface2); }
     <div id="cajasOpcionalesContainer" style="display:none;margin-top:12px;">
       <div class="cajas-grid" id="cajasOpcGrid"></div>
     </div>
+  </div>
+
+  <!-- VENTAS ESPECIALES (fuera del local) -->
+  <div class="card mt16" id="ventasEspCard">
+    <div class="card-title" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+      <span style="display:flex;align-items:center;gap:8px;"><div class="dot" style="background:var(--gold)"></div>VENTAS ESPECIALES — FUERA DEL LOCAL</span>
+      <span style="font-family:var(--mono);font-size:14px;color:var(--gold);" id="ventasEspTotal"></span>
+    </div>
+    <p class="hint" style="margin:-4px 0 10px;">Ventas a un cliente por fuera de las cajas (ej: Graci, $500.000). Suman a la venta del día. El <b>efectivo</b> entra al pozo de Caja Central; la <b>transferencia</b> va al banco; <b>a cobrar</b> suma a la venta pero todavía no es plata: cuando te paguen, cambialo a efectivo o transferencia.</p>
+    <div id="ventasEspList"></div>
+    <button class="btn btn-ghost btn-sm" onclick="addVentaEsp()">＋ Agregar venta especial</button>
   </div>
 
   <!-- POZO DE EFECTIVO -->
@@ -546,6 +566,10 @@ tr:hover td { background:var(--surface2); }
         <div class="stat-label">Efectivo Central</div>
         <div class="stat-value green" id="pozoCentral">$0</div>
       </div>
+      <div class="stat" id="pozoEspWrap" style="flex:1;min-width:120px;display:none;">
+        <div class="stat-label">Ventas especiales (efectivo)</div>
+        <div class="stat-value green" id="pozoEsp">$0</div>
+      </div>
       <div class="stat" style="flex:1;min-width:120px;border:1px solid color-mix(in srgb, var(--green) 30%, transparent);background:var(--green-dim);">
         <div class="stat-label" style="color:var(--green)">Saldo días anteriores</div>
         <div class="stat-value" id="pozoPrevio" style="color:var(--green)">$0</div>
@@ -554,7 +578,7 @@ tr:hover td { background:var(--surface2); }
     <div class="divider"></div>
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:12px;">
       <span style="font-size:11px;color:var(--muted);">Gastos oficina descontados: <span id="pozoGastosCentral" style="color:var(--red);font-family:var(--mono);">$0</span></span>
-      <span style="font-size:11px;color:var(--muted);">= Rinde C1+C2(+C3+C4) + Ef. Central − Gastos + Saldo Anterior</span>
+      <span style="font-size:11px;color:var(--muted);">= Rinde C1+C2(+C3+C4) + Ef. Central + Ventas esp. − Gastos + Saldo Anterior</span>
     </div>
     <div class="stat" style="border:1px solid var(--gold);background:var(--gold-dim);padding:16px 20px;">
       <div class="stat-label" style="color:var(--gold);font-size:11px;letter-spacing:3px;">💰 SALDO TOTAL ACUMULADO EN CAJA</div>
@@ -1736,9 +1760,76 @@ function loadCargaDay() {
   if(!d) return;
   const day = getDay(d);
   renderCajas(day, d);
+  renderVentasEsp(d);
   updateResumen(d);
   updateEfectivoRealCentral(d);
   renderDiaMeta(d);
+}
+
+// ── VENTAS ESPECIALES (fuera del local) ──
+// day.especiales = [{id, cliente, monto, medio:'efectivo'|'transferencia'|'cobrar', nota}]
+const VESP_MEDIOS = { efectivo:'Efectivo', transferencia:'Transferencia', cobrar:'A cobrar' };
+function ventasEspDe(d){ const x = state.dias[d]; return (x && Array.isArray(x.especiales)) ? x.especiales : []; }
+function ventasEspTot(d){
+  const t = {total:0, ef:0, tr:0, cob:0};
+  ventasEspDe(d).forEach(v=>{ const m = parseFloat(v.monto)||0; t.total += m; if(v.medio==='transferencia') t.tr += m; else if(v.medio==='cobrar') t.cob += m; else t.ef += m; });
+  return t;
+}
+function renderVentasEsp(d){
+  const list = document.getElementById('ventasEspList');
+  if(!list) return;
+  const vs = ventasEspDe(d);
+  list.innerHTML = vs.map(v=>`
+    <div class="vesp-row">
+      <input type="text" placeholder="Cliente (ej: Graci)" value="${escHtml(v.cliente||'')}" list="clientesVentaEsp" oninput="setVentaEsp('${v.id}','cliente',this.value)">
+      <input type="number" placeholder="$0" value="${v.monto||''}" oninput="setVentaEsp('${v.id}','monto',this.value)">
+      <select onchange="setVentaEsp('${v.id}','medio',this.value)">${Object.entries(VESP_MEDIOS).map(([k,l])=>`<option value="${k}" ${(v.medio||'efectivo')===k?'selected':''}>${l}</option>`).join('')}</select>
+      <input type="text" class="vesp-nota" placeholder="Nota (opcional)" value="${escHtml(v.nota||'')}" oninput="setVentaEsp('${v.id}','nota',this.value)">
+      <button class="btn btn-red btn-sm" onclick="removeVentaEsp('${v.id}')">✕</button>
+    </div>`).join('');
+  updateVentasEspTotal(d);
+  const nombres = new Set();
+  Object.values(state.dias||{}).forEach(x=>(x.especiales||[]).forEach(v=>{ if((v.cliente||'').trim()) nombres.add(v.cliente.trim()); }));
+  const dl = document.getElementById('clientesVentaEsp');
+  if(dl) dl.innerHTML = [...nombres].sort().map(n=>`<option value="${escHtml(n)}">`).join('');
+}
+function updateVentasEspTotal(d){
+  const el = document.getElementById('ventasEspTotal');
+  if(!el) return;
+  const t = ventasEspTot(d);
+  el.innerHTML = t.total ? `Total ${pesos2(t.total)}${t.cob ? ` <span style="font-size:11px;color:var(--yellow);">(a cobrar ${pesos2(t.cob)})</span>` : ''}` : '';
+}
+function addVentaEsp(){
+  const d = document.getElementById('selectedDate').value;
+  if(!d) return;
+  const day = getDay(d);
+  if(!Array.isArray(day.especiales)) day.especiales = [];
+  day.especiales.push({id: 'v' + Date.now().toString(36) + Math.random().toString(36).slice(2,6), cliente:'', monto:'', medio:'efectivo', nota:''});
+  save();
+  renderVentasEsp(d);
+  const ins = document.querySelectorAll('#ventasEspList .vesp-row input[type=text]');
+  if(ins.length) ins[ins.length-2].focus();
+}
+function setVentaEsp(id, field, val){
+  const d = document.getElementById('selectedDate').value;
+  const v = ventasEspDe(d).find(x=>x.id===id);
+  if(!v) return;
+  v[field] = val;
+  save();
+  updateVentasEspTotal(d);
+  if(field==='monto' || field==='medio'){ updateResumen(d); updateEfectivoRealCentral(d); }
+}
+function removeVentaEsp(id){
+  const d = document.getElementById('selectedDate').value;
+  const day = state.dias[d];
+  if(!day || !Array.isArray(day.especiales)) return;
+  const v = day.especiales.find(x=>x.id===id);
+  if(v && (parseFloat(v.monto)||0) > 0 && !confirm(`¿Borrar la venta especial de ${v.cliente||'este cliente'} por ${pesos2(parseFloat(v.monto)||0)}?`)) return;
+  day.especiales = day.especiales.filter(x=>x.id!==id);
+  save();
+  renderVentasEsp(d);
+  updateResumen(d);
+  updateEfectivoRealCentral(d);
 }
 
 // ── FERIADO Y CLIMA DEL DÍA ──
@@ -2090,7 +2181,7 @@ function saldoAcumuladoHasta(fechaExcluida) {
     const rinde1 = calcRinde(f, 1);
     const rinde3 = calcRinde(f, 3);
     const rinde4 = calcRinde(f, 4);
-    const totalFondos = efCC + rinde0 + rinde1 + rinde3 + rinde4;
+    const totalFondos = efCC + rinde0 + rinde1 + rinde3 + rinde4 + ventasEspTot(f).ef;
     const salidas = (cc.gastos||[]).reduce((s,g)=>s+(parseFloat(g.monto)||0),0);
     saldoAcum += totalFondos - salidas;
   });
@@ -2104,7 +2195,7 @@ function updateEfectivoRealCentral(d) {
   const rinde1 = calcRinde(d, 1);
   const rinde3 = calcRinde(d, 3);
   const rinde4 = calcRinde(d, 4);
-  const totalFondos = efCC + rinde0 + rinde1 + rinde3 + rinde4;
+  const totalFondos = efCC + rinde0 + rinde1 + rinde3 + rinde4 + ventasEspTot(d).ef;
 
   const el = document.getElementById('efectivoReal_2');
   if(el) {
@@ -2284,6 +2375,8 @@ function updateResumen(d) {
   document.getElementById('resNegroPct').textContent = pct + '% del total';
   document.getElementById('resGastos').textContent = pesos(s.gastos);
   document.getElementById('resTickets').textContent = s.tickets;
+  { const w = document.getElementById('resEspWrap'), sp = document.getElementById('resEspSep'), el = document.getElementById('resEsp');
+    if(w){ w.style.display = s.especiales ? '' : 'none'; sp.style.display = s.especiales ? '' : 'none'; el.textContent = pesos(s.especiales); } }
 
   // ── POZO DE EFECTIVO ──
   const day = state.dias[d];
@@ -2304,7 +2397,9 @@ function updateResumen(d) {
   // gastos de oficina (gastos de la caja central)
   const gastosCentral = (cc.gastos||[]).reduce((s,g)=>s+(parseFloat(g.monto)||0),0);
 
-  const saldoHoyPozo = rendes[0] + rendes[1] + rendes[2] + rendes[3] + efCentral - gastosCentral;
+  const espEf = ventasEspTot(d).ef;
+  { const w = document.getElementById('pozoEspWrap'); if(w){ w.style.display = espEf ? '' : 'none'; document.getElementById('pozoEsp').textContent = pesos(espEf); } }
+  const saldoHoyPozo = rendes[0] + rendes[1] + rendes[2] + rendes[3] + efCentral - gastosCentral + espEf;
   const saldoPrevioPozo = saldoAcumuladoHasta(d);
   const total = saldoHoyPozo + saldoPrevioPozo;
 
@@ -2428,9 +2523,11 @@ function dayStats(dateStr) {
     tickets+=parseInt(c.tickets)||0;
     (c.gastos||[]).forEach(g=>gastos+=parseFloat(g.monto)||0);
   });
-  // Remove double-counted gastos from optional cajas (3 and 4) if they overlap
-  // No change needed: cajas 3 and 4 are regular cajas, they already counted correctly above
-  return {total,tarjeta,payway,fiserv,transf,gastos,tickets,efectivo,negro,gastosCentral};
+  // Ventas especiales (fuera del local): suman a la venta; el efectivo y la
+  // transferencia también a esas columnas ("a cobrar" solo al total).
+  const vt = ventasEspTot(dateStr);
+  total += vt.total; efectivo += vt.ef; transf += vt.tr;
+  return {total,tarjeta,payway,fiserv,transf,gastos,tickets,efectivo,negro,gastosCentral,especiales:vt.total,espCobrar:vt.cob};
 }
 // Lo cobrado por Fiserv. Payway es el resto del total de tarjetas, así los días
 // cargados antes de separarlas quedan todos como Payway.
@@ -6529,6 +6626,7 @@ function flujoVentaMesReal(m){
   for(const [d, x] of Object.entries(state.dias||{})){
     if(d.slice(0,7)!==m) continue;
     let v = 0; (x.cajas||[]).forEach(c=>{ v += n(c.efectivo) + n(c.ajusteEfectivo) + n(c.tarjetas) + n(c.transferencia); });
+    v += ventasEspTot(d).total;
     if(v > 0){ dias++; tot += v; }
   }
   return dias >= Math.min(25, fDiasMes(m+'-01') - 3) ? tot : 0;
@@ -6665,6 +6763,9 @@ function flujoCalc(escId, op){
       } else { ef += n(c.efectivo) + n(c.ajusteEfectivo); tj += n(c.tarjetas) + n(c.transferencia); }
       (c.gastos||[]).forEach(gg=>{ if(/DEPOSITO/i.test(gg.concepto||'') || (sueldosFijos && /^\s*sueldos?\s*$/i.test(gg.concepto||''))) return; g += n(gg.monto); });
     });
+    // Las ventas especiales fuera del local son como las de arriba: plata que
+    // entró ese día, fuera del promedio y sin tarjeta a acreditar.
+    efE += ventasEspTot(d).total;
     if(ef + tj + efE + tjE > 0){
       // Lo cobrado en una venta especial no se proyecta como tarjeta a acreditar:
       // su cobro va en "Cajas navideñas y otros cobros" (puede facturarse antes
@@ -7057,7 +7158,7 @@ function renderFlujo(){
     <div style="overflow:auto;max-height:420px;"><table><thead><tr><th>Mes</th><th class="num">Contador</th><th class="num">Carga Diaria</th><th class="num">Contra el año anterior</th></tr></thead><tbody>
     ${mesesHist.slice().reverse().map(m=>{
       const h = +(F.historia||{})[m] || 0, real = flujoVentaMesReal(m), ant = flujoVentaMesReal(fMesMas(m, -12));
-      const cd = (()=>{ let t = 0; Object.entries(state.dias||{}).forEach(([d, x])=>{ if(d.slice(0,7)===m) (x.cajas||[]).forEach(c=>{ t += n(c.efectivo) + n(c.ajusteEfectivo) + n(c.tarjetas) + n(c.transferencia); }); }); return t; })();
+      const cd = (()=>{ let t = 0; Object.entries(state.dias||{}).forEach(([d, x])=>{ if(d.slice(0,7)===m){ (x.cajas||[]).forEach(c=>{ t += n(c.efectivo) + n(c.ajusteEfectivo) + n(c.tarjetas) + n(c.transferencia); }); t += ventasEspTot(d).total; } }); return t; })();
       return `<tr><td style="font-family:var(--sans);">${fMes(m+'-01')}</td><td class="num">${inpt('money', h || '', `flujoSetHist('${m}', this.value)`, 'placeholder="—"')}</td><td class="num" style="white-space:nowrap;">${cd ? pesos2(cd) : '—'}</td><td class="num" style="white-space:nowrap;">${real && ant ? (real >= ant ? '+' : '−') + pctTxt(Math.abs(real/ant - 1)) : '—'}</td></tr>`;
     }).join('')}
     </tbody></table></div>`;
