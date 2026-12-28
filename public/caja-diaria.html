@@ -6561,7 +6561,7 @@ function flujoDefault(){
     if(id==='contador'){ e.auto = 'contador'; e.sup.comprasPct = FLUJO_PCT_COSTO_85; }
     esc[id] = e;
   });
-  return {version:4, sup, escenarios:esc, escActivo:'base', fijos:[], pagos:[], acuerdos:[], tramos:[], extras:[], atrasos:{}, factFecha:{}, chequesCuentan:{}, historia:{}};
+  return {version:5, sup, escenarios:esc, escActivo:'base', fijos:[], pagos:[], acuerdos:[], tramos:[], extras:[], atrasos:{}, factFecha:{}, chequesCuentan:{}, historia:{}};
 }
 
 // Versión 1 → 2: los supuestos que faltaban toman el valor que la versión 1
@@ -6613,6 +6613,24 @@ function flujoMigrar(F){
         sup:Object.assign({}, b.sup, {margen:0, comprasModo:'pct', comprasPct:FLUJO_PCT_COSTO_85})};
     }
     F.version = 4;
+  }
+  // Versión 4 → 5: el préstamo de los $60 M se devuelve en unos 12 meses
+  // (dato de Matías, 28/12/2026): los tramos sin fecha de capital pasan a 12 cuotas.
+  if(F.version < 5){
+    F.tramos.forEach(t=>{
+      if(t.cuotas!==undefined || t.vence) return;
+      t.cuotas = 12;
+      // Hasta ahora solo se pagaba interés: las 12 cuotas arrancan en el próximo pago.
+      const hoy = todayStr();
+      for(let i = 0; t.primer && t.primer < hoy && i < 240; i++) t.primer = fSumarMeses(t.primer, 1);
+    });
+    // Enero y febrero 2027: venta de entre $50 M y $60 M por mes (dato de Matías,
+    // 28/12/2026). Se carga el medio, $55 M, donde no haya un número puesto a mano.
+    Object.values(F.escenarios||{}).forEach(e=>{
+      if(!e.ventasMes) e.ventasMes = {};
+      ['2027-01','2027-02'].forEach(m=>{ if(!(+e.ventasMes[m] > 0)) e.ventasMes[m] = 55000000; });
+    });
+    F.version = 5;
   }
   return F;
 }
@@ -6862,9 +6880,30 @@ function flujoCalc(escId, op){
     const d = fHabil(fMax(p.fecha || ini, ini));
     add(pag[d] = pag[d] || {}, p.grupo||'otro', +p.monto||0);
   });
-  let capTot = 0, vence1 = '';
+  // Préstamo en cuotas: capital en partes iguales cada mes desde la primera
+  // cuota, más el interés sobre lo que queda. Sin cuotas: solo interés y el
+  // capital todo junto en "Vence el capital".
+  let capTot = 0, vence1 = '', deudaPrest = 0;
+  const prest = {n:0, prox:'', cuota:0, ultima:''};
   (F.tramos||[]).forEach(tr=>{
-    const m = +tr.monto||0; capTot += m;
+    const m = +tr.monto||0, nc = Math.max(0, Math.round(+tr.cuotas||0));
+    if(nc > 0 && tr.primer){
+      prest.n++;
+      let saldo = m;
+      for(let i = 0; i < nc; i++){
+        const d = fSumarMeses(tr.primer, i), cap = m / nc, it = saldo * (+tr.tasa||0) / 12;
+        if(d >= ini){
+          if(d <= fin){ add(inte, fHabil(d), it); add(capit, fHabil(d), cap); }
+          if(!prest.prox || d < prest.prox){ prest.prox = d; prest.cuota = 0; }
+          if(d===prest.prox) prest.cuota += cap + it;
+        }
+        if(i===nc-1 && d > prest.ultima) prest.ultima = d;
+        saldo -= cap;
+      }
+      deudaPrest += Math.max(0, m - m / nc * Array.from({length:nc}, (_, i)=>fSumarMeses(tr.primer, i)).filter(d=>d < ini).length);
+      return;
+    }
+    capTot += m; deudaPrest += m;
     if(tr.vence && (!vence1 || tr.vence < vence1)) vence1 = tr.vence;
     if(tr.primer) for(let i = 0; i < 240; i++){
       const d = fSumarMeses(tr.primer, i);
@@ -6955,8 +6994,8 @@ function flujoCalc(escId, op){
     r.salidas = r.gastos + r.provef + r.saleBanco + (exS.efectivo[t]||0);
     rows.push(r);
   }
-  return {S, hoy, ini, fin, rows, prom, especiales, viejos, facturas, ventaProm, ventaReal, ventaEst, ventasMes, compraMes, simDesde, capTot, vence1,
-    deuda:{banco:Math.max(0, -(+S.saldo0||0)), prestamo:capTot, cheques:pendChq, facturas:deudaFac, cuotas:pendCuo, fiscal:pendFiscal}, avisos:{sinFecha}};
+  return {S, hoy, ini, fin, rows, prom, especiales, viejos, facturas, ventaProm, ventaReal, ventaEst, ventasMes, compraMes, simDesde, capTot, vence1, prest,
+    deuda:{banco:Math.max(0, -(+S.saldo0||0)), prestamo:deudaPrest, cheques:pendChq, facturas:deudaFac, cuotas:pendCuo, fiscal:pendFiscal}, avisos:{sinFecha}};
 }
 
 function flujoMin(rows){ return rows.reduce((m,r)=>r.total < m.total ? r : m, rows[0]); }
@@ -7081,12 +7120,14 @@ function renderFlujo(){
 
   // ---------- Préstamo
   const tr = F.tramos, meta = flujoMeta(R);
+  const trJunto = tr.filter(x=>!(Math.round(+x.cuotas||0) > 0));
+  const prestCuoHtml = R.prest.n ? `${linea('Lo que debés del préstamo hoy', pesos2(R.deuda.prestamo))}${R.prest.prox ? linea('Próxima cuota (' + fmtFecha(R.prest.prox) + ', capital + interés)', pesos2(R.prest.cuota)) : ''}${R.prest.ultima ? linea('Última cuota', fmtFecha(R.prest.ultima)) : ''}` : '';
   const prestHtml = `<div class="card mb16">${titulo('PRÉSTAMO')}
-    ${R.capTot ? `<div style="height:22px;border-radius:8px;overflow:hidden;background:var(--surface2);margin-bottom:8px;"><div style="height:100%;width:${Math.max(0, Math.min(100, total/R.capTot*100))}%;background:var(--gold);"></div></div>
-    ${linea('Te queda hoy (banco + efectivo)', fM(total))}${linea('Hay que reponer para '+fM(R.capTot), fM(Math.max(0, R.capTot - total)))}${linea('Interés por mes', pesos2(tr.reduce((s,x)=>s+(+x.monto||0)*(+x.tasa||0)/12, 0)))}${linea('Proyectado al '+fmtFecha(meta.t), fM(meta.total), `color:var(--${meta.total < R.capTot ? 'red' : 'green'});`)}` : '<p class="hint">No hay préstamos cargados.</p>'}
-    <div style="overflow-x:auto;margin-top:12px;"><table><thead><tr><th>Tramo</th><th class="num">Monto</th><th class="num">Tasa anual (%)</th><th>Primer interés</th><th>Vence el capital</th><th></th></tr></thead><tbody>
-    ${tr.map(x=>`<tr><td style="min-width:150px;">${inpt('text', x.nombre, `flujoSetItem('tramos','${x.id}','nombre','text',this.value)`)}</td><td class="num">${inpt('money', x.monto, `flujoSetItem('tramos','${x.id}','monto','money',this.value)`)}</td><td class="num">${inpt('pct', x.tasa, `flujoSetItem('tramos','${x.id}','tasa','pct',this.value)`)}</td><td>${inpt('date', x.primer, `flujoSetItem('tramos','${x.id}','primer','date',this.value)`)}</td><td>${inpt('date', x.vence, `flujoSetItem('tramos','${x.id}','vence','date',this.value)`)}</td><td><button class="btn btn-ghost btn-sm" style="color:var(--red);" onclick="flujoDelItem('tramos','${x.id}')">✕</button></td></tr>`).join('')}
-    </tbody></table></div><p class="hint" style="margin-top:6px;">El interés se paga todos los meses el mismo día que el primero. Es el préstamo que ya entró: su plata está dentro del banco y el efectivo.</p>
+    ${prestCuoHtml}${R.capTot ? `<div style="height:22px;border-radius:8px;overflow:hidden;background:var(--surface2);margin-bottom:8px;"><div style="height:100%;width:${Math.max(0, Math.min(100, total/R.capTot*100))}%;background:var(--gold);"></div></div>
+    ${linea('Te queda hoy (banco + efectivo)', fM(total))}${linea('Hay que reponer para '+fM(R.capTot), fM(Math.max(0, R.capTot - total)))}${linea('Interés por mes', pesos2(trJunto.reduce((s,x)=>s+(+x.monto||0)*(+x.tasa||0)/12, 0)))}${linea('Proyectado al '+fmtFecha(meta.t), fM(meta.total), `color:var(--${meta.total < R.capTot ? 'red' : 'green'});`)}` : (R.prest.n ? '' : '<p class="hint">No hay préstamos cargados.</p>')}
+    <div style="overflow-x:auto;margin-top:12px;"><table><thead><tr><th>Tramo</th><th class="num">Monto</th><th class="num">Tasa anual (%)</th><th class="num">Cuotas</th><th>Primera cuota</th><th>Vence el capital</th><th></th></tr></thead><tbody>
+    ${tr.map(x=>`<tr><td style="min-width:150px;">${inpt('text', x.nombre, `flujoSetItem('tramos','${x.id}','nombre','text',this.value)`)}</td><td class="num">${inpt('money', x.monto, `flujoSetItem('tramos','${x.id}','monto','money',this.value)`)}</td><td class="num">${inpt('pct', x.tasa, `flujoSetItem('tramos','${x.id}','tasa','pct',this.value)`)}</td><td class="num">${inpt('int', x.cuotas||0, `flujoSetItem('tramos','${x.id}','cuotas','int',this.value)`)}</td><td>${inpt('date', x.primer, `flujoSetItem('tramos','${x.id}','primer','date',this.value)`)}</td><td>${Math.round(+x.cuotas||0) > 0 ? '<span class="hint">En cuotas</span>' : inpt('date', x.vence, `flujoSetItem('tramos','${x.id}','vence','date',this.value)`)}</td><td><button class="btn btn-ghost btn-sm" style="color:var(--red);" onclick="flujoDelItem('tramos','${x.id}')">✕</button></td></tr>`).join('')}
+    </tbody></table></div><p class="hint" style="margin-top:6px;"><b>Con cuotas</b>: cada mes, desde la primera cuota, se devuelve una parte igual del capital más el interés sobre lo que todavía se debe. <b>Con 0 cuotas</b>: se paga solo el interés cada mes y el capital todo junto en "Vence el capital". Es el préstamo que ya entró: su plata está dentro del banco y el efectivo.</p>
     <button class="btn btn-ghost btn-sm" style="margin-top:8px;" onclick="flujoAddItem('tramos')">+ Agregar tramo</button></div>`;
 
   // ---------- Cobros y pagos con fecha
@@ -7347,7 +7388,7 @@ function flujoAddItem(lista){
   const nuevo = {
     fijos: {id, concepto:'Nuevo gasto', monto:0, dia:10, desde:'', hasta:''},
     pagos: {id, grupo:'otro', concepto:'Nuevo pago', vto:'', monto:0, fecha:hoy, incluir:true},
-    tramos: {id, nombre:'Nuevo tramo', monto:0, tasa:0, primer:fSumarMeses(hoy, 1), vence:''},
+    tramos: {id, nombre:'Nuevo tramo', monto:0, tasa:0, cuotas:0, primer:fSumarMeses(hoy, 1), vence:''},
     extras: {id, sentido:'entra', concepto:'Nuevo cobro', monto:0, desde:hoy, hasta:fDia(hoy, 15), medio:'efectivo', hecho:false},
   }[lista];
   state.flujo[lista].push(nuevo);
