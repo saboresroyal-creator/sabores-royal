@@ -15927,8 +15927,10 @@ async function loadJsPDF(){
 function pdfTexto(t){ return String(t==null?'':t).replace(/[—–]/g,'-').replace(/[^\x00-\xff]/g,'').trim(); }
 // spec: {caja:[líneas], letra, datos:[[etiqueta, valor]], fecha, columnas:[{titulo, ancho, align, envuelve}],
 // filas:[{celdas, nota}], totales:[{label, valor, final}], alias, pie}
-function pdfDocumento(jsPDF, logo, spec){
-  const doc = new jsPDF({unit:"pt", format:"a4"});
+// altoHoja: arma TODO en una sola hoja de ese alto (ancho A4), sin cortes.
+function pdfDocumento(jsPDF, logo, spec, altoHoja){
+  const doc = new jsPDF({unit:"pt", format: altoHoja ? [595.28, altoHoja] : "a4"});
+  const sinCortes = !!altoHoja;
   const W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), M = 40, ancho = W - M*2;
   const tinta = [26,26,26], gris = [110,110,110];
   let y = M;
@@ -15978,7 +15980,7 @@ function pdfDocumento(jsPDF, logo, spec){
     doc.setFont("helvetica","normal"); doc.setFontSize(10);
     const lineas = f.celdas.map((t,i)=> cols[i].envuelve ? doc.splitTextToSize(pdfTexto(t), cols[i].w-8) : [pdfTexto(t)]);
     const alto = 8 + (Math.max(...lineas.map(l=>l.length)) + (f.nota?1:0))*12;
-    if(y + alto > H - M - 20){ doc.addPage(); y = M; encabezado(); doc.setFont("helvetica","normal"); doc.setFontSize(10); }
+    if(!sinCortes && y + alto > H - M - 20){ doc.addPage(); y = M; encabezado(); doc.setFont("helvetica","normal"); doc.setFontSize(10); }
     let x0 = M;
     lineas.forEach((ls, i)=>{
       const c = cols[i];
@@ -15995,7 +15997,7 @@ function pdfDocumento(jsPDF, logo, spec){
     doc.setDrawColor(235,235,235); doc.setLineWidth(0.5); doc.line(M, y, W-M, y);
   });
   // Totales, alias y pie: van juntos, si no entran pasan a otra hoja.
-  if(y + 26 + spec.totales.length*18 + (spec.alias?46:0) + 40 > H - M){ doc.addPage(); y = M; }
+  if(!sinCortes && y + 26 + spec.totales.length*18 + (spec.alias?46:0) + 40 > H - M){ doc.addPage(); y = M; }
   y += 14;
   const tx = W - M - ancho*0.55;
   spec.totales.forEach(t=>{
@@ -16024,7 +16026,9 @@ function pdfDocumento(jsPDF, logo, spec){
   doc.setDrawColor(200,200,200); doc.setLineWidth(0.5); doc.setLineDashPattern([2,2], 0);
   doc.line(M, y, W-M, y); doc.setLineDashPattern([], 0);
   doc.setFont("helvetica","normal"); doc.setFontSize(8); doc.setTextColor(120,120,120);
-  doc.splitTextToSize(pdfTexto(spec.pie), ancho).forEach((l, k)=>doc.text(l, W/2, y+14+k*10, {align:"center"}));
+  const pieLineas = doc.splitTextToSize(pdfTexto(spec.pie), ancho);
+  pieLineas.forEach((l, k)=>doc.text(l, W/2, y+14+k*10, {align:"center"}));
+  doc._yFin = y + 14 + pieLineas.length*10;
   const hojas = doc.getNumberOfPages();
   if(hojas>1) for(let i=1; i<=hojas; i++){ doc.setPage(i); doc.setFontSize(8); doc.setTextColor(120,120,120); doc.text(`Hoja ${i} de ${hojas}`, W-M, H-20, {align:"right"}); }
   return doc;
@@ -16076,7 +16080,12 @@ function voucherPDFSpec(voucher){
 async function voucherTextPDF(voucher){
   if(voucher.type==='factura' && voucher.afipCae) return voucherPDFBlob();
   const [jsPDF, logo] = await Promise.all([loadJsPDF(), pdfLogo()]);
-  return pdfDocumento(jsPDF, logo, voucherPDFSpec(voucher)).output("blob");
+  // Todo el comprobante en UNA sola hoja: se mide en una hoja muy larga y se
+  // arma de nuevo con el alto justo (mínimo A4), así se manda un solo PDF de una página.
+  const spec = voucherPDFSpec(voucher);
+  const medida = pdfDocumento(jsPDF, logo, spec, 14000);
+  const alto = Math.min(14000, Math.max(841.89, Math.ceil(medida._yFin + 40)));
+  return pdfDocumento(jsPDF, logo, spec, alto).output("blob");
 }
 
 // Arma el PDF del comprobante en pantalla. En pedidos largos sigue en otra
