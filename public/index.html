@@ -7064,7 +7064,10 @@ function renderAdminComparador(){
 // display / caja y el + para armar el pedido directo desde ahí (el mismo
 // carrito que Comparar). Se dibujan como máximo 100 filas: Tyna tiene más
 // de 10.000 y dibujarlas todas trabaría el celular.
-const CMP_LIST_MAX=100;
+// La lista se muestra entera, de corrido: se dibuja de a tandas a medida que
+// se baja, para que listas de miles de productos no traben el celular.
+const CMP_LIST_TANDA=200;
+let _cmpListVista={key:'', shown:0, rows:[], obs:null};
 let _cmpListQ='', _cmpListSt=null;
 function cmpOpenLista(pid){ state.cmpListProv=pid; _cmpListQ=''; state.cmpTab='listas'; render(); }
 function cmpHtmlListas(){
@@ -7099,6 +7102,8 @@ function cmpListRender(){
   const lista=cmpDB.listas.find(l=>l.provId===pid);
   const cartEl=document.getElementById('cmp-list-cart');
   if(cartEl) cartEl.innerHTML=cmpListCartHtml(pid);
+  const V=_cmpListVista;
+  if(V.obs){ V.obs.disconnect(); V.obs=null; }
   if(!prov||!lista){ el.innerHTML=''; return; }
   const qt=cmpTokenize(_cmpListQ);
   let rows;
@@ -7106,16 +7111,33 @@ function cmpListRender(){
     rows=lista.rows.map(r=>({r,s:cmpQScore(r.norm,qt)})).filter(x=>x.s>0)
       .sort((a,b)=>b.s-a.s||a.r.name.localeCompare(b.r.name)).map(x=>x.r);
   }else{
-    rows=lista.rows.slice().sort((a,b)=>a.name.localeCompare(b.name));
+    rows=lista.rows; // sin búsqueda: en el orden original de la lista del proveedor
   }
-  const total=rows.length;
-  rows=rows.slice(0,CMP_LIST_MAX);
-  const cart=(state.cmpCart&&state.cmpCart[pid])||[];
+  // Si se redibuja la misma lista (ej: al agregar al pedido), se mantienen los
+  // productos ya mostrados para no perder el lugar.
+  const key=pid+'|'+_cmpListQ+'|'+lista.rows.length;
+  const shown=Math.min(rows.length, Math.max(CMP_LIST_TANDA, V.key===key?V.shown:0));
+  V.key=key; V.rows=rows; V.shown=0;
   _cmpRowIdx.length=0;
-  let h=`<div style="font-size:11px;color:rgba(255,255,255,0.45);margin:0 16px 8px;">${qt.length?total+' resultado(s)':total+' productos'}${total>rows.length?` &middot; mostrando ${rows.length}, busc&aacute; para encontrar el resto`:''}${prov.lastImport?' &middot; lista del '+cmpFmtDateFull(prov.lastImport):''}</div>`;
+  const h=`<div style="font-size:11px;color:rgba(255,255,255,0.45);margin:0 16px 8px;">${qt.length?rows.length+' resultado(s)':rows.length+' productos'}${prov.lastImport?' &middot; lista del '+cmpFmtDateFull(prov.lastImport):''}</div>`;
   if(!rows.length){ el.innerHTML=h+`<div style="padding:30px 20px;text-align:center;color:rgba(255,255,255,0.4);">No hay productos que coincidan.</div>`; return; }
-  h+=`<div style="margin:0 16px 24px;background:var(--glass);border:1px solid var(--glass-bd);border-radius:14px;">`;
-  rows.forEach(r=>{
+  el.innerHTML=h+`<div id="cmp-list-box" style="margin:0 16px 24px;background:var(--glass);border:1px solid var(--glass-bd);border-radius:14px;"></div><div id="cmp-list-mas" style="height:1px;"></div>`;
+  cmpListMas(shown);
+  const sentinel=document.getElementById('cmp-list-mas');
+  if('IntersectionObserver' in window){
+    V.obs=new IntersectionObserver(ents=>{ if(ents.some(e=>e.isIntersecting)) cmpListMas(V.shown+CMP_LIST_TANDA); }, {rootMargin:'1200px 0px'});
+    V.obs.observe(sentinel);
+  }else cmpListMas(rows.length);
+}
+// Agrega a la lista los productos que faltan hasta llegar a "hasta".
+function cmpListMas(hasta){
+  const V=_cmpListVista, box=document.getElementById('cmp-list-box'); if(!box) return;
+  const pid=state.cmpListProv, prov=cmpDB.proveedores.find(p=>p.id===pid); if(!prov) return;
+  const cart=(state.cmpCart&&state.cmpCart[pid])||[];
+  hasta=Math.min(hasta, V.rows.length);
+  let h='';
+  for(let k=V.shown; k<hasta; k++){
+    const r=V.rows[k];
     const pr=cmpRowPricing(r,prov);
     const idx=_cmpRowIdx.push({provId:pid,name:r.name,price:r.price,unit:r.unit,unitQty:r.unitQty||1,code:r.code,pricing:pr})-1;
     const key=(r.code||r.name).toLowerCase();
@@ -7128,9 +7150,10 @@ function cmpListRender(){
       </div>
       <button class="cmp-add-btn" style="flex:none;" onclick="cmpCartAdd(${idx});cmpListRender()" title="Agregar al pedido">+</button>
     </div>`;
-  });
-  h+=`</div>`;
-  el.innerHTML=h;
+  }
+  V.shown=hasta;
+  box.insertAdjacentHTML('beforeend', h);
+  if(V.shown>=V.rows.length && V.obs){ V.obs.disconnect(); V.obs=null; }
 }
 
 // ── PROVEEDORES ─────────────────────────────────────────
