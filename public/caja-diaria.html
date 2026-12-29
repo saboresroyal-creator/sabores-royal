@@ -468,6 +468,7 @@ tr:hover td { background:var(--surface2); }
     </div>
     <div id="climaBox" style="display:flex;align-items:center;gap:6px;font-family:var(--mono);font-size:13px;color:var(--text);margin-left:auto;"></div>
   </div>
+  <div id="diaEstadisticaAviso" class="card" style="display:none;margin:-6px 0 16px;border-color:var(--yellow);background:var(--yellow-dim);font-size:13px;">📊 Día cargado desde una planilla <b>solo como estadística</b>: aparece en Estadísticas y en la búsqueda de gastos, pero <b>no cuenta para el efectivo</b> de Caja Central.</div>
   <div id="feriadoNombreWrap" style="display:none;margin:-10px 0 16px;">
     <input type="text" id="feriadoNombreInput" placeholder="Nombre del feriado (opcional, ej: Día de la Independencia)" oninput="updateFeriadoNombre(this.value)" style="width:100%;background:var(--surface2);border:1px solid var(--border);color:var(--text);border-radius:8px;padding:8px 12px;font-size:13px;">
   </div>
@@ -632,7 +633,8 @@ tr:hover td { background:var(--surface2); }
   </div>
 
   <!-- BOTÓN EXPORTAR EXCEL -->
-  <div id="exportarExcelBtnWrap" style="display:flex;justify-content:flex-end;margin-bottom:10px;">
+  <div id="exportarExcelBtnWrap" style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+    <button class="btn btn-ghost" onclick="importarDiasEstadistica()" style="font-size:12px;padding:7px 16px;" title="Carga días viejos de una planilla: aparecen en estadísticas y búsquedas, pero no cambian el efectivo">🗂 Cargar días viejos (solo estadística)</button>
     <button class="btn btn-green" onclick="abrirModalExportar()" style="font-size:12px;padding:7px 16px;display:flex;align-items:center;gap:6px;">
       <span style="font-size:15px;">📥</span> Exportar Excel
     </button>
@@ -1759,11 +1761,55 @@ function loadCargaDay() {
   const d = document.getElementById('selectedDate').value;
   if(!d) return;
   const day = getDay(d);
+  const avisoEst = document.getElementById('diaEstadisticaAviso');
+  if(avisoEst) avisoEst.style.display = day.estadistica ? '' : 'none';
   renderCajas(day, d);
   renderVentasEsp(d);
   updateResumen(d);
   updateEfectivoRealCentral(d);
   renderDiaMeta(d);
+}
+
+// ── DÍAS VIEJOS SOLO PARA ESTADÍSTICA ──
+// Archivo {tipo:'dias-estadistica', titulo, dias:{'AAAA-MM-DD':{cajas:[...]}}}.
+// Los días quedan con estadistica:true: suman en Estadísticas y búsquedas, pero
+// no en el pozo de efectivo. Nunca pisa un día que ya tenga datos.
+function diaTieneDatos(x){
+  if(!x) return false;
+  if((x.especiales||[]).length) return true;
+  return (x.cajas||[]).some(c=>['efectivo','tarjetas','transferencia','negro'].some(k=>(parseFloat(c[k])||0) !== 0)
+    || (c.gastos||[]).some(g=>(parseFloat(g.monto)||0) !== 0));
+}
+function importarDiasEstadistica(){
+  const input = document.createElement('input');
+  input.type = 'file'; input.accept = '.json';
+  input.onchange = e=>{
+    const file = e.target.files[0];
+    if(!file) return;
+    const reader = new FileReader();
+    reader.onload = ev=>{
+      let d;
+      try { d = JSON.parse(ev.target.result); } catch(err){ alert('El archivo no es un JSON válido.'); return; }
+      if(!d || d.tipo!=='dias-estadistica' || !d.dias || typeof d.dias!=='object'){ alert('Este archivo no es de días para estadística.'); return; }
+      const fechas = Object.keys(d.dias).filter(f=>/^\d{4}-\d{2}-\d{2}$/.test(f)).sort();
+      if(!fechas.length){ alert('El archivo no trae días.'); return; }
+      const ocupados = fechas.filter(f=>diaTieneDatos(state.dias[f]) && !state.dias[f].estadistica);
+      const nuevos = fechas.filter(f=>!ocupados.includes(f));
+      if(!nuevos.length){ alert('Todos esos días ya tienen datos cargados. No se cambió nada.'); return; }
+      if(!confirm(`¿Cargar ${d.titulo || 'los días del archivo'}?\n\n${nuevos.length} días del ${fmtFecha(nuevos[0])} al ${fmtFecha(nuevos[nuevos.length-1])}, solo como estadística: no cambian el efectivo de hoy.${ocupados.length ? `\n\n${ocupados.length} días ya tienen datos y no se tocan (${ocupados.map(fmtFecha).join(', ')}).` : ''}`)) return;
+      nuevos.forEach(f=>{
+        delete state.dias[f];
+        const day = getDay(f), src = d.dias[f] || {};
+        (src.cajas||[]).forEach((c, i)=>{ if(day.cajas[i]) Object.assign(day.cajas[i], c, {gastos:(c.gastos||[]).map(g=>({concepto:String(g.concepto||''), monto:String(g.monto||'')}))}); });
+        day.estadistica = true;
+      });
+      save(); updateConceptosDatalist();
+      try { if(document.getElementById('panel-estadisticas').classList.contains('active')){ destroyCharts(); renderStats(); } } catch(err){}
+      alert(`Listo: se cargaron ${nuevos.length} días como estadística.`);
+    };
+    reader.readAsText(file);
+  };
+  input.click();
 }
 
 // ── VENTAS ESPECIALES (fuera del local) ──
@@ -2170,7 +2216,7 @@ function calcRinde(d, i) {
 function saldoAcumuladoHasta(fechaExcluida) {
   // Obtener todas las fechas anteriores al día seleccionado, ordenadas
   const fechasAnteriores = Object.keys(state.dias)
-    .filter(f => f < fechaExcluida)
+    .filter(f => f < fechaExcluida && !(state.dias[f]||{}).estadistica)
     .sort();
 
   let saldoAcum = 0;
@@ -6561,7 +6607,7 @@ function flujoDefault(){
     if(id==='contador'){ e.auto = 'contador'; e.sup.comprasPct = FLUJO_PCT_COSTO_85; }
     esc[id] = e;
   });
-  return {version:5, sup, escenarios:esc, escActivo:'base', fijos:[], pagos:[], acuerdos:[], tramos:[], extras:[], atrasos:{}, factFecha:{}, chequesCuentan:{}, historia:{}};
+  return {version:6, sup, escenarios:esc, escActivo:'base', fijos:[], pagos:[], acuerdos:[], tramos:[], extras:[], atrasos:{}, factFecha:{}, chequesCuentan:{}, historia:{}};
 }
 
 // Versión 1 → 2: los supuestos que faltaban toman el valor que la versión 1
@@ -6614,16 +6660,11 @@ function flujoMigrar(F){
     }
     F.version = 4;
   }
-  // Versión 4 → 5: el préstamo de los $60 M se devuelve en unos 12 meses
-  // (dato de Matías, 28/12/2026): los tramos sin fecha de capital pasan a 12 cuotas.
+  // Versión 4 → 5: venta de enero y febrero 2027.
+  // Versión 5 → 6: el préstamo de los $60 M NO va en cuotas (dato de Matías,
+  // 28/12/2026): se paga solo el interés y el capital se empieza a devolver
+  // dentro de unos 12 meses, como se pueda. La v5 lo había pasado a 12 cuotas.
   if(F.version < 5){
-    F.tramos.forEach(t=>{
-      if(t.cuotas!==undefined || t.vence) return;
-      t.cuotas = 12;
-      // Hasta ahora solo se pagaba interés: las 12 cuotas arrancan en el próximo pago.
-      const hoy = todayStr();
-      for(let i = 0; t.primer && t.primer < hoy && i < 240; i++) t.primer = fSumarMeses(t.primer, 1);
-    });
     // Enero y febrero 2027: venta de entre $50 M y $60 M por mes (dato de Matías,
     // 28/12/2026). Se carga el medio, $55 M, donde no haya un número puesto a mano.
     Object.values(F.escenarios||{}).forEach(e=>{
@@ -6631,6 +6672,10 @@ function flujoMigrar(F){
       ['2027-01','2027-02'].forEach(m=>{ if(!(+e.ventasMes[m] > 0)) e.ventasMes[m] = 55000000; });
     });
     F.version = 5;
+  }
+  if(F.version < 6){
+    F.tramos.forEach(t=>{ if(+t.cuotas===12 && !t.vence) t.cuotas = 0; });
+    F.version = 6;
   }
   return F;
 }
