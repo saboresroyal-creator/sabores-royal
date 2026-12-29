@@ -7087,13 +7087,34 @@ function cmpHtmlListas(){
     <div id="cmp-list-res"></div>`;
 }
 // Resumen del pedido en curso de este proveedor (arriba de la lista).
+// Queda fijo abajo de la pantalla, así se ve el pedido sin volver al principio
+// de la lista. Tocándolo se abre una vista rápida del pedido.
 function cmpListCartHtml(pid){
   const items=(state.cmpCart&&state.cmpCart[pid])||[];
   if(!items.length) return '';
-  return `<div style="margin:10px 16px 0;padding:10px 12px;border-radius:12px;background:var(--glass);border:1px solid var(--gold);display:flex;align-items:center;gap:10px;">
-    <div style="flex:1;min-width:0;font-size:13px;">Pedido en curso: <b>${items.length} producto(s)</b> &middot; <b style="color:var(--gold2);">${cmpMoney(cmpCartTotal(items))}</b></div>
-    <button class="btn-primary" style="font-size:12px;padding:6px 12px;flex:none;width:auto;white-space:nowrap;" onclick="state.cmpTab='pedidos';render()">Ver pedido</button>
+  return `<div style="position:fixed;left:50%;transform:translateX(-50%);bottom:14px;width:min(560px,calc(100% - 24px));z-index:60;padding:10px 12px;border-radius:14px;background:#13204f;border:1px solid var(--gold);box-shadow:0 8px 28px rgba(0,0,0,.55);display:flex;align-items:center;gap:10px;">
+    <div style="flex:1;min-width:0;font-size:13px;cursor:pointer;" onclick="cmpListCartPreview()">🛒 Pedido: <b>${items.length} producto(s)</b> &middot; <b style="color:var(--gold2);">${cmpMoney(cmpCartTotal(items))}</b><div style="font-size:11px;opacity:.55;margin-top:2px;">Tocá para ver qué llevás</div></div>
+    <button class="btn-secondary" style="font-size:12px;padding:6px 10px;flex:none;width:auto;white-space:nowrap;" onclick="cmpListCartPreview()">👁 Ver</button>
+    <button class="btn-primary" style="font-size:12px;padding:6px 10px;flex:none;width:auto;white-space:nowrap;" onclick="state.cmpTab='pedidos';render()">Ir al pedido</button>
   </div>`;
+}
+// Vista rápida del pedido en curso, sin salir de la lista.
+function cmpListCartPreview(){
+  const pid=state.cmpListProv, items=(state.cmpCart&&state.cmpCart[pid])||[];
+  const prov=cmpDB.proveedores.find(p=>p.id===pid);
+  if(!items.length){ cmpCloseModal(); return; }
+  cmpOpenModal(`<div class="cmp-modal-title">Pedido a ${cmpEsc(prov?prov.name:'proveedor')}</div>
+    <div style="max-height:55vh;overflow-y:auto;margin:0 -4px;">
+      ${items.map(it=>`<div style="display:flex;gap:10px;align-items:flex-start;padding:8px 4px;border-bottom:1px solid rgba(255,255,255,0.07);">
+        <div style="flex:1;min-width:0;font-size:13px;"><div style="font-weight:600;word-break:break-word;">${cmpEsc(it.name)}</div><div style="font-size:12px;opacity:.6;margin-top:2px;">${cmpItemQtyText(it)}</div></div>
+        <div style="font-size:13px;font-weight:700;white-space:nowrap;">${cmpMoney(it.price*it.qty)}</div>
+      </div>`).join('')}
+    </div>
+    <div style="display:flex;justify-content:space-between;font-size:15px;font-weight:700;padding:12px 4px 4px;"><span>Total (${items.length} producto${items.length===1?'':'s'})</span><span style="color:var(--gold2);">${cmpMoney(cmpCartTotal(items))}</span></div>
+    <div style="display:flex;gap:8px;margin-top:12px;">
+      <button class="btn-secondary" style="flex:1;" onclick="cmpCloseModal()">Seguir en la lista</button>
+      <button class="btn-primary" style="flex:1;" onclick="cmpCloseModal();state.cmpTab='pedidos';render()">Ir al pedido</button>
+    </div>`);
 }
 function cmpListRender(){
   const el=document.getElementById('cmp-list-res'); if(!el) return;
@@ -7121,7 +7142,7 @@ function cmpListRender(){
   _cmpRowIdx.length=0;
   const h=`<div style="font-size:11px;color:rgba(255,255,255,0.45);margin:0 16px 8px;">${qt.length?rows.length+' resultado(s)':rows.length+' productos'}${prov.lastImport?' &middot; lista del '+cmpFmtDateFull(prov.lastImport):''}</div>`;
   if(!rows.length){ el.innerHTML=h+`<div style="padding:30px 20px;text-align:center;color:rgba(255,255,255,0.4);">No hay productos que coincidan.</div>`; return; }
-  el.innerHTML=h+`<div id="cmp-list-box" style="margin:0 16px 24px;background:var(--glass);border:1px solid var(--glass-bd);border-radius:14px;"></div><div id="cmp-list-mas" style="height:1px;"></div>`;
+  el.innerHTML=h+`<div id="cmp-list-box" style="margin:0 16px 24px;background:var(--glass);border:1px solid var(--glass-bd);border-radius:14px;"></div><div id="cmp-list-mas" style="height:1px;"></div><div style="height:80px;"></div>`;
   cmpListMas(shown);
   const sentinel=document.getElementById('cmp-list-mas');
   if('IntersectionObserver' in window){
