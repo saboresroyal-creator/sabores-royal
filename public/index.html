@@ -735,6 +735,8 @@ html.is-admin .prod-row-v2{content-visibility:auto; contain-intrinsic-size:auto 
 .cmp-note{background:rgba(197,160,40,0.08);border:1px solid rgba(197,160,40,0.25);border-radius:8px;padding:8px 10px;font-size:12px;color:rgba(255,255,255,0.55);margin:4px 0 10px;}
 .cmp-add-btn{margin-top:6px;width:22px;height:22px;border-radius:50%;border:1px solid var(--gold);background:none;color:var(--gold);font-size:14px;font-weight:700;line-height:1;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;}
 .cmp-add-btn:active{background:var(--gold);color:#000;}
+.cmp-pack-btn{border:1px solid var(--gold);background:none;color:var(--gold2);border-radius:999px;padding:4px 10px;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap;}
+.cmp-pack-btn:active{background:var(--gold);color:#000;}
 .cmp-link-btn{margin-top:4px;border:none;background:none;color:rgba(255,255,255,0.35);font-size:12px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;padding:2px;}
 .cmp-link-btn:hover{color:var(--gold2);}
 .cmp-link-btn-active{color:var(--ok);margin-top:2px;margin-left:4px;}
@@ -4661,7 +4663,7 @@ function renderAdmin(){
     {key:"catalogolocal", group:"catalogo", label:"Catálogo del local"},
     {key:"conteo",        group:"catalogo", label:"Conteo de Stock"},
     {key:"starpos",       group:"catalogo", label:"StarPOS"},
-    {key:"preciospc",     group:"catalogo", label:"Precios PC vs App"},
+    {key:"preciospc",     group:"catalogo", label:"Precios PC vs App", badge:pcParaCambiar().length},
     {key:"listaprecios",  group:"precios",  label:"Listas de Precios"},
     {key:"carteles",      group:"precios",  label:"Carteles"},
     {key:"banners",       group:"precios",  label:"Novedades/Ofertas"},
@@ -4711,6 +4713,7 @@ function renderAdmin(){
     </nav>
     </div>
     <div style="flex:1; padding-bottom:30px;">
+      ${renderAvisoPreciosPC(tab)}
       ${Object.keys(adminSyncErrors).length ? `<div style="margin:12px 16px; padding:12px 14px; border-radius:12px; background:rgba(224,80,80,0.12); border:1px solid var(--danger); font-size:13px;">
         <b>No se pudo sincronizar</b> (${escapeHtml(Object.keys(adminSyncErrors).join(', '))}): lo que ves puede estar desactualizado. ${escapeHtml(Object.values(adminSyncErrors)[0])}
         <button class="btn-secondary" style="margin-top:8px; padding:6px 12px; font-size:12px;" onclick="retryAdminSync()">Reintentar</button>
@@ -7163,13 +7166,15 @@ function cmpListMas(hasta){
     const idx=_cmpRowIdx.push({provId:pid,name:r.name,price:r.price,unit:r.unit,unitQty:r.unitQty||1,code:r.code,pricing:pr})-1;
     const key=(r.code||r.name).toLowerCase();
     const inCart=cart.find(it=>it.key===key);
+    // Botones para elegir de a cuánto se carga: unidad, display, caja o bulto.
+    const packBtns=pr.levels.length>1?`<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:7px;">${pr.levels.map(lv=>`<button class="cmp-pack-btn" onclick="cmpCartAddPack(${idx},${lv.qty},'${lv.key}');cmpListRender()">+ ${lv.key==='unidad'?'Unidad':lv.label.charAt(0).toUpperCase()+lv.label.slice(1)}</button>`).join('')}</div>`:'';
     h+=`<div style="display:flex;align-items:center;gap:10px;padding:10px 12px;border-bottom:1px solid rgba(255,255,255,0.06);">
       <div style="flex:1;min-width:0;">
         <div style="font-size:13px;font-weight:600;word-break:break-word;">${r.code?`<span style="color:rgba(255,255,255,0.4);font-weight:400;">${cmpEsc(r.code)} &middot; </span>`:''}${cmpEsc(r.name)}</div>
         <div style="font-size:12px;margin-top:3px;"><b>${cmpMoney(pr.unit)}</b><span style="color:rgba(255,255,255,0.4)">/u</span>${pr.levels.slice(1).map(lv=>` <span style="color:rgba(255,255,255,0.45);">&middot; ${lv.label}: ${lv.key===pr.listLevel?'<b style="color:rgba(255,255,255,0.75)">'+cmpMoney(lv.price)+'</b>':cmpMoney(lv.price)}</span>`).join('')}</div>
-        ${inCart?`<div style="font-size:11px;color:var(--ok);margin-top:3px;">En el pedido: ${cmpItemQtyText(inCart)}</div>`:''}
+        ${inCart?`<div style="font-size:11px;color:var(--ok);margin-top:3px;">En el pedido: ${cmpItemQtyText(inCart)}</div>`:''}${packBtns}
       </div>
-      <button class="cmp-add-btn" style="flex:none;" onclick="cmpCartAdd(${idx});cmpListRender()" title="Agregar al pedido">+</button>
+      ${pr.levels.length>1?'':`<button class="cmp-add-btn" style="flex:none;" onclick="cmpCartAdd(${idx});cmpListRender()" title="Agregar al pedido">+</button>`}
     </div>`;
   }
   V.shown=hasta;
@@ -8887,6 +8892,30 @@ function cmpCartAdd(idx){
   saveState();
   const prov=cmpDB.proveedores.find(p=>p.id===ctx.provId);
   toast('Agregado al pedido de '+(prov?prov.name:'proveedor'));
+}
+// Agrega 1 unidad, 1 display, 1 caja o 1 bulto (qty = unidades del pack).
+// Si el producto ya estaba con otro pack, se suma y se cuenta por el pack que
+// divida justo el total (si no, en unidades).
+function cmpCartAddPack(idx,packQty,packKey){
+  const ctx=_cmpRowIdx[idx]; if(!ctx) return;
+  const P=Math.max(1,parseInt(packQty,10)||1);
+  const key=(ctx.code||ctx.name).toLowerCase();
+  const arr=state.cmpCart[ctx.provId]=state.cmpCart[ctx.provId]||[];
+  const pr=ctx.pricing;
+  const packs=(pr.packs||[]).slice();
+  if(P===1 && !packs.some(p=>p.qty===1)) packs.unshift({key:'unidad',label:'unidad',qty:1});
+  let it=arr.find(x=>x.key===key);
+  if(!it){
+    it={key,name:ctx.name,price:Math.round(pr.unit*10000)/10000,listPrice:ctx.price,unit:ctx.unit,unitQty:ctx.unitQty,code:ctx.code,packs,pack:P,qty:0};
+    arr.push(it);
+  }else if(Array.isArray(it.packs) && !it.packs.some(p=>p.qty===P)) it.packs=it.packs.concat(packs.filter(p=>p.qty===P));
+  const viejo=cmpItemPack(it);
+  it.qty+=P;
+  it.pack = it.qty%P===0 ? P : (it.qty%viejo===0 ? viejo : 1);
+  saveState();
+  const prov=cmpDB.proveedores.find(p=>p.id===ctx.provId);
+  const nom=P===1?'1 unidad':'1 '+((packs.find(p=>p.qty===P)||{}).label||packKey||'bulto')+' x'+P;
+  toast(nom+' agregado al pedido de '+(prov?prov.name:'proveedor'));
 }
 function cmpCartQty(pid,key,delta){
   const arr=state.cmpCart[pid]; if(!arr) return;
@@ -11533,8 +11562,10 @@ function preciosPCCambioHoy(r){
 const pcUsados = {};
 function preciosPCFiltroActual(){
   if(state.pcPreciosFiltro) return state.pcPreciosFiltro;
-  // Si hoy cambiaste precios en la PC, se abre directo en esos.
-  return preciosPCFilas().some(x => !x.r.ignorado && preciosPCCambioHoy(x.r)) ? 'hoy' : 'distintos';
+  // Si cambiaron precios en la PC que en la App siguen viejos, se abre directo en esos.
+  const filas = preciosPCFilas();
+  if(filas.some(x => preciosPCEsParaCambiar(x) && Math.abs(x.dif) >= 0.01)) return 'cambiar';
+  return filas.some(x => !x.r.ignorado && preciosPCCambioHoy(x.r)) ? 'hoy' : 'distintos';
 }
 function preciosPCFilas(){
   const ahora = Date.now();
@@ -11542,7 +11573,9 @@ function preciosPCFilas(){
   return (pcPrecios||[])
     // los que hace más de 2 días que la PC no manda (borrados o desactivados en StarPOS) no cuentan
     .filter(r => ahora - new Date(r.visto).getTime() < 2*86400000)
-    .map(r => {
+    .map(r => preciosPCFila(r, porApi)).filter(Boolean);
+}
+function preciosPCFila(r, porApi){
       const p = porApi.get(Number(r.product_id));
       if(!p) return null;
       const field = p.sellByWeight ? 'pricePerKg' : 'price';
@@ -11553,7 +11586,76 @@ function preciosPCFilas(){
       const app = Math.round((Number(p[field]) || 0) * (caja || 1) * 100) / 100, pc = Number(r.precio) || 0;
       const dif = sinCant ? 0 : Math.round((app - pc) * 100) / 100;
       return {r, p, field, caja, sinCant, app, pc, dif, pct: sinCant ? 0 : (pc > 0 ? dif / pc : (app > 0 ? 1 : 0))};
-    }).filter(Boolean);
+}
+/* ---------- Avisos: cambió un precio en la PC y en la App sigue el viejo ----------
+   Cada 3 minutos (con el admin abierto) se fija qué precios cambiaron en StarPOS
+   en la última semana y siguen distintos en la App. Los que llegaron después de la
+   última vez que los viste salen en un cartel arriba, en cualquier solapa. Con la
+   App cerrada avisa el push de ntfy (supabase-migration-aviso-precios-pc.sql). */
+const PC_AVISO_KEY = 'spAvisoVisto';
+let _pcAvisoRows = null, _pcAvisoT = 0, _pcAvisoIds = null;
+function pcAvisoVisto(){ return localStorage.getItem(PC_AVISO_KEY) || new Date(Date.now() - 86400000).toISOString(); }
+function pcAvisoMarcarVisto(){ localStorage.setItem(PC_AVISO_KEY, new Date().toISOString()); }
+function preciosPCEsParaCambiar(x){
+  return !x.r.ignorado && !x.sinCant && preciosPCCambioReciente(x.r) && (Math.abs(x.dif) >= 0.01 || !!pcUsados[x.r.starpos_id]);
+}
+// Cambiados en la PC esta semana que en la App todavía tienen otro precio
+function pcParaCambiar(){
+  const fuente = pcPrecios || _pcAvisoRows || [];
+  if(!fuente.length || !state.products.length || !state.adminAuthed) return [];
+  const porApi = new Map(state.products.map(x => [x._apiId, x]));
+  return fuente.filter(r => !r.ignorado && preciosPCCambioReciente(r)).map(r => preciosPCFila(r, porApi)).filter(x => x && preciosPCEsParaCambiar(x) && Math.abs(x.dif) >= 0.01);
+}
+function pcAvisosNuevos(){
+  const visto = pcAvisoVisto();
+  return pcParaCambiar().filter(x => String(x.r.updated_at) > visto)
+    .sort((a, b) => String(b.r.updated_at).localeCompare(String(a.r.updated_at)));
+}
+async function apiSyncAvisosPC(force){
+  if(!state.adminAuthed || !adminVisibleTabs.some(t => t.key === 'preciospc')) return;
+  if(!force && Date.now() - _pcAvisoT < 3*60*1000) return;
+  _pcAvisoT = Date.now();
+  try{
+    const desde = new Date(Date.now() - 7*86400000).toISOString();
+    const rows = await adminFetch('/starpos_precios?select=*&precio_antes=not.is.null&ignorado=is.false&updated_at=gt.' + encodeURIComponent(desde) + '&order=updated_at.desc&limit=1000', 'GET') || [];
+    _pcAvisoRows = rows;
+    if(pcPrecios){   // si la lista ya estaba cargada, se le suman los cambios nuevos
+      const m = new Map(pcPrecios.map(r => [r.starpos_id, r]));
+      rows.forEach(r => { const o = m.get(r.starpos_id); if(o) Object.assign(o, r); else pcPrecios.push(r); });
+    }
+    const nuevos = pcAvisosNuevos();
+    const ids = nuevos.map(x => x.r.starpos_id + '@' + x.r.updated_at).join(',');
+    if(ids !== _pcAvisoIds){
+      const habia = _pcAvisoIds;
+      _pcAvisoIds = ids;
+      if(nuevos.length && habia !== null && state.adminTab !== 'preciospc'){
+        toast('🔔 Cambiaron precios en la PC: revisalos para pasarlos a la App', 'ok');
+        try{ navigator.vibrate && navigator.vibrate([120, 60, 120]); }catch(e){}
+      }
+      render();
+    }
+  }catch(e){ /* sin la tabla o sin conexión: no se avisa, nada más */ }
+}
+function pcAvisoIr(){
+  pcAvisoMarcarVisto(); _pcAvisoIds = '';
+  state.pcPreciosFiltro = 'cambiar';
+  setAdminTab('preciospc');
+  window.scrollTo(0, 0);
+}
+function pcAvisoDespues(){ pcAvisoMarcarVisto(); _pcAvisoIds = ''; render(); }
+function renderAvisoPreciosPC(tab){
+  if(tab === 'preciospc' || !adminVisibleTabs.some(t => t.key === 'preciospc')) return '';
+  const nuevos = pcAvisosNuevos();
+  if(!nuevos.length) return '';
+  const lineas = nuevos.slice(0, 3).map(x => `<div style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">• ${escapeHtml(x.p.name)}: App ${money2(x.app)} → PC <b>${money2(x.pc)}</b></div>`).join('');
+  return `<div style="margin:12px 16px; padding:12px 14px; border-radius:12px; background:rgba(197,160,40,0.14); border:1px solid var(--gold); font-size:13px; color:rgba(255,255,255,0.9);">
+    <b style="color:var(--goldlight);">🔔 Cambiaron ${nuevos.length === 1 ? '1 precio' : nuevos.length + ' precios'} en la PC (StarPOS)</b> y en la App ${nuevos.length === 1 ? 'sigue el precio viejo' : 'siguen con el precio viejo'}. Cambialos:
+    <div style="font-size:12.5px; opacity:.85; margin:6px 0 2px;">${lineas}${nuevos.length > 3 ? '<div>y ' + (nuevos.length - 3) + ' más…</div>' : ''}</div>
+    <div style="display:flex; gap:8px; margin-top:8px;">
+      <button class="btn-primary" style="flex:2; padding:10px 8px; font-size:13px;" onclick="pcAvisoIr()">Revisar y cambiar</button>
+      <button class="btn-secondary" style="flex:1; padding:10px 8px; font-size:13px;" onclick="pcAvisoDespues()">Después</button>
+    </div>
+  </div>`;
 }
 function preciosPCFiltradas(){
   const f = preciosPCFiltroActual();
@@ -11565,9 +11667,10 @@ function preciosPCFiltradas(){
     if(f === 'iguales' && Math.abs(x.dif) >= 0.01) return false;
     if(f === 'cambiados' && !preciosPCCambioReciente(x.r)) return false;
     if(f === 'hoy' && !preciosPCCambioHoy(x.r)) return false;
+    if(f === 'cambiar' && !preciosPCEsParaCambiar(x)) return false;
     if(q && !((x.p.name||'').toLowerCase().includes(q) || (x.r.nombre||'').toLowerCase().includes(q) || String(x.r.barcode||'').includes(q))) return false;
     return true;
-  }).sort((f === 'hoy' || f === 'cambiados')
+  }).sort((f === 'hoy' || f === 'cambiados' || f === 'cambiar')
     // los cambios de la PC: el último que cargaste, primero
     ? (a, b) => String(b.r.updated_at).localeCompare(String(a.r.updated_at))
     // lo recién pasado a la App queda en su lugar (no salta al final de la lista)
@@ -11583,12 +11686,16 @@ function renderAdminPreciosPC(){
   const nDist = filas.filter(x => Math.abs(x.dif) >= 0.01).length;
   const nCamb = filas.filter(x => preciosPCCambioReciente(x.r)).length;
   const nHoy = filas.filter(x => preciosPCCambioHoy(x.r)).length;
+  const nCambiar = filas.filter(x => preciosPCEsParaCambiar(x) && Math.abs(x.dif) >= 0.01).length;
   const f = preciosPCFiltroActual();
+  if(pcAvisosNuevos().length){ pcAvisoMarcarVisto(); _pcAvisoIds = ''; }   // ya los estás viendo
+  if(!catLocal && !catLocalLoading && !catLocalError) catLocalAsegurar(() => { if(state.adminTab === 'preciospc') render(); });
   const chip = (k, label) => `<button class="chip ${f===k?'active':''}" onclick="state.pcPreciosFiltro='${k}'; render()">${label}</button>`;
   return `
     <div style="padding:10px 16px 0;">
       <p style="font-size:12px; color:rgba(255,255,255,0.6); margin-bottom:8px;">Precio de cada producto en la PC del local (StarPOS) comparado con el de la App. Se actualiza solo cada 15 minutos con lo que cargás en la PC. Tocá <b>Usar precio PC</b> para pasarlo a la App.</p>
       ${renderSpSyncBox()}
+      ${renderEmparejarBox()}
       ${!filas.length ? `<p style="font-size:12.5px; color:var(--warn); margin-bottom:8px;">Todavía no llegaron precios: aparecen en la próxima sincronización de la PC (hasta 15 minutos). Después tocá ↻ Actualizar.</p>` : ''}
     </div>
     <!-- Solo el buscador y los filtros quedan fijos arriba: así la lista se puede recorrer en pantallas bajas -->
@@ -11599,7 +11706,7 @@ function renderAdminPreciosPC(){
           style="flex:1; background:none; border:none; outline:none; color:var(--white); font-size:14px; padding:10px 0;">
       </div>
       <div style="display:flex; gap:6px; flex-wrap:nowrap; overflow-x:auto; margin-top:8px; align-items:center; padding-bottom:2px; white-space:nowrap;">
-        ${chip('hoy','Cambiados hoy en la PC ('+nHoy+')')}${chip('distintos','Precio distinto ('+nDist+')')}${chip('cambiados','Cambiados esta semana ('+nCamb+')')}${chip('iguales','Iguales ('+(filas.length-nDist)+')')}${chip('todos','Todos ('+filas.length+')')}${nDesc ? chip('descartados','No son el mismo ('+nDesc+')') : ''}
+        ${nCambiar || f === 'cambiar' ? chip('cambiar','🔔 Para cambiar ('+nCambiar+')') : ''}${chip('hoy','Cambiados hoy en la PC ('+nHoy+')')}${chip('distintos','Precio distinto ('+nDist+')')}${chip('cambiados','Cambiados esta semana ('+nCamb+')')}${chip('iguales','Iguales ('+(filas.length-nDist)+')')}${chip('todos','Todos ('+filas.length+')')}${nDesc ? chip('descartados','No son el mismo ('+nDesc+')') : ''}
         <button class="btn-secondary" style="padding:6px 12px; font-size:12px; width:auto;" onclick="pcPrecios=null; spSync=null; apiLoadPreciosPC()">${pcPreciosLoading ? 'Actualizando…' : '↻ Actualizar'}</button>
       </div>
     </div>
@@ -11614,7 +11721,7 @@ const preciosPCAplicables = lista => lista.filter(x => !x.r.ignorado && !x.sinCa
 const pcAbiertos = {};
 function preciosPCToggle(id){ pcAbiertos[id] = !pcAbiertos[id]; renderAdminPreciosPCInPlace(); }
 function renderPreciosPCLista(lista){
-  if(!lista.length) return `<div class="empty-state"><p>${preciosPCFiltroActual() === 'hoy' ? 'Hoy no llegó ningún cambio de precio de la PC. Si cargaste cambios, fijate arriba cuándo fue la última sincronización.' : 'No hay productos con ese filtro.'}</p></div>`;
+  if(!lista.length) return `<div class="empty-state"><p>${preciosPCFiltroActual() === 'cambiar' ? '✓ No queda ningún precio cambiado en la PC para pasar a la App.' : preciosPCFiltroActual() === 'hoy' ? 'Hoy no llegó ningún cambio de precio de la PC. Si cargaste cambios, fijate arriba cuándo fue la última sincronización.' : 'No hay productos con ese filtro.'}</p></div>`;
   const fmtD = iso => { const d = new Date(iso), z = n => String(n).padStart(2,'0'); return z(d.getDate())+'/'+z(d.getMonth()+1)+'/'+d.getFullYear()+' '+z(d.getHours())+':'+z(d.getMinutes()); };
   const num = n => Number(n||0).toLocaleString('es-AR',{minimumFractionDigits:2, maximumFractionDigits:2});
   const aplic = preciosPCAplicables(lista);
@@ -18227,6 +18334,8 @@ const IS_MAYORISTA_ENTRY = location.pathname==='/mayorista' || new URLSearchPara
 if(IS_ADMIN_APP){
   localStorage.removeItem('_openAdmin');
   state.route = {screen:'admin'};
+  const _tabLink = new URLSearchParams(location.search).get('tab');
+  if(_tabLink){ state.adminTab = _tabLink; if(_tabLink === 'preciospc') state.pcPreciosFiltro = 'cambiar'; }
   state.adminAuthed = false; state.adminIsSuperAdmin = false; state.adminLoggedName = ""; state.adminLoggedPerms = [];
   if(location.search) history.replaceState(null,'',location.pathname);
 }else if(IS_MAYORISTA_ENTRY){
@@ -18243,7 +18352,7 @@ apiSyncProducts();
 apiSyncContent();
 if(IS_ADMIN_APP){
   tryRestoreAdminSession().then(()=>{
-    if(state.adminAuthed){ apiSyncClients(); apiSyncOrders(); apiSyncPosSales(); apiSyncSuggestions(); apiSyncRewardRedemptions(); apiSyncVouchers(); apiSyncClientPayments(); syncAdminChats(); }
+    if(state.adminAuthed){ apiSyncClients(); apiSyncOrders(); apiSyncPosSales(); apiSyncSuggestions(); apiSyncRewardRedemptions(); apiSyncVouchers(); apiSyncClientPayments(); syncAdminChats(); setTimeout(() => apiSyncAvisosPC(true), 1500); }
   });
 }else if(state.currentClientPhone){ syncClientChat(); refreshCurrentClient(); }
 if(!IS_ADMIN_APP) cartRemoteRestore();
@@ -18268,6 +18377,7 @@ function autoSync(returning){
     if(IS_ADMIN_APP) apiSyncClients();
   }
   if(IS_ADMIN_APP){
+    apiSyncAvisosPC();
     if(due('admin')){ _lastSync.admin = now; apiSyncOrders(); apiSyncPosSales(); apiSyncSuggestions(); apiSyncRewardRedemptions(); apiSyncVouchers(); apiSyncClientPayments(); }
   }else if(due('client')){
     _lastSync.client = now; refreshCurrentClient(); refreshMyOrders();
